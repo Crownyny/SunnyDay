@@ -2,20 +2,22 @@
 
 App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo en tiempo real con tu pareja.
 
-## Estado actual (v0.3)
+## Estado actual (v0.5.0)
 
-- **Título con banco de ~38 frases**: rota sola cada 25 s y cambia al tocarlo.
-- Lienzo con **pincel, línea, rectángulo, círculo y borrador**.
+- **Nombre SunnyDay** e **icono del sol** (Icon.png adaptativo).
+- **Título con 62 frases** sacadas de la conversación: rota sola cada 25 s y cambia al tocarlo.
+- Lienzo con **pincel, línea, rectángulo, círculo, bote de pintura y borrador**.
+- **Cargar una foto** como fondo del lienzo (se sincroniza y se puede quitar).
 - Paleta de 12 colores + **selector de color personalizado** (tono/saturación/brillo).
 - **Grosor ajustable** con deslizador (2–40 dp).
 - **Deshacer y rehacer**.
-- **Guardar el dibujo actual en la galería** (Pictures/Pao).
+- **Guardar el dibujo actual en la galería** (Pictures/SunnyDay).
 - Guardado local automático del dibujo (JSON + PNG).
 - **Sincronización en tiempo real** por salas (Supabase Realtime Broadcast).
 - **Historial en la nube** de los trazos por sala (Supabase REST + Postgres).
 - **Fondo de pantalla con destino**: inicio, bloqueo o ambas.
+- **Fondo automático** (~1 s tras cada cambio) o **fondo animado en tiempo real** que ajusta el dibujo completo a la pantalla.
 - Widget de inicio con el último dibujo (se refresca al guardar y cada ~15 min).
-- Fondo animado (`WallpaperService`) que muestra el último dibujo.
 
 ## Configuración de Supabase (una sola vez)
 
@@ -27,7 +29,7 @@ El esquema crea la tabla `pao_strokes` con RLS activado y sin políticas directa
 
 ## Cómo usar la sincronización
 
-1. En los dos teléfonos: **Pareja** → escribe el mismo código de 8 caracteres → **Conectar**.
+1. En los dos teléfonos: **Conectar** → escribe el mismo código de 8 caracteres → **Conectar**.
 2. El indicador debe ponerse verde (**En vivo**).
 3. Lo que dibuje uno aparece en el otro; deshacer y limpiar también se sincronizan.
 4. Si uno entra más tarde, recibe el historial guardado de la sala.
@@ -68,7 +70,7 @@ O copia el APK al teléfono, ábrelo y permite «instalar apps desconocidas».
 
 ## Guardar en la galería
 
-Dentro del lienzo, despliega «Herramientas» y pulsa **«Guardar en galería»**. La imagen se guarda en `Pictures/Pao` como PNG.
+Dentro del lienzo, despliega «Herramientas» y pulsa **«Guardar en galería»**. La imagen se guarda en `Pictures/SunnyDay` como PNG.
 
 ## Estructura
 
