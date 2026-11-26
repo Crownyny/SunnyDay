@@ -3,10 +3,6 @@ package com.apppao.couplecanvas
 import android.app.Application
 import android.app.WallpaperManager
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.ImageDecoder
-import android.net.Uri
-import android.os.Build
 import android.util.Base64
 import android.util.Log
 import androidx.compose.runtime.getValue
@@ -16,6 +12,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.apppao.couplecanvas.data.DrawingRepository
 import com.apppao.couplecanvas.data.GallerySaver
+import com.apppao.couplecanvas.data.HistoryRepository
 import com.apppao.couplecanvas.data.notifyDrawingUpdated
 import com.apppao.couplecanvas.model.Drawing
 import com.apppao.couplecanvas.model.Stroke
@@ -30,6 +27,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 
 enum class WallpaperTarget(val key: String) {
@@ -46,6 +45,7 @@ enum class WallpaperTarget(val key: String) {
 class PaoViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = DrawingRepository(application)
+    private val historyRepository = HistoryRepository(application, repository)
     private val preferences = application.getSharedPreferences(
         "pao_preferences",
         android.content.Context.MODE_PRIVATE
@@ -95,6 +95,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
 
     private var persistJob: Job? = null
     private val persistMutex = Mutex()
+    private var historyLoaded = false
 
     private lateinit var syncManager: SyncManager
 
@@ -128,10 +129,24 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         if (drawing != initialDrawing) {
             persist()
         }
-        roomCode?.takeIf { it.isNotBlank() }?.let { syncManager.connect(it) }
+
+        val currentRoom = roomCode?.takeIf { it.isNotBlank() }
+        if (currentRoom != null) {
+            syncManager.connect(currentRoom)
+        } else {
+            historyLoaded = true
+            ensureToday()
+        }
     }
 
     fun commitStroke(stroke: Stroke, canvasWidth: Int, canvasHeight: Int) {
+        val today = LocalDate.now().toString()
+        val markerDay = drawing.strokes.lastOrNull { it.tool == "day_marker" }?.dayKey
+        if (historyLoaded && markerDay != null && markerDay != today) {
+            ensureToday()
+            return
+        }
+
         clearRedo()
         val identified = stroke.copy(
             id = UUID.randomUUID().toString(),
@@ -148,7 +163,9 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun undo() {
-        val target = drawing.strokes.lastOrNull { it.sender == deviceId } ?: return
+        val target = drawing.strokes.lastOrNull {
+            it.sender == deviceId && it.tool != "day_marker"
+        } ?: return
         drawing = drawing.copy(strokes = drawing.strokes.filterNot { it.id == target.id })
         redoStack.addLast(target)
         canRedo = true
@@ -168,13 +185,18 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clear() {
         clearRedo()
-        if (drawing.strokes.isEmpty()) return
+        val hasContent = drawing.strokes.any { it.tool != "day_marker" }
+        if (!hasContent) return
+
+        val marker = drawing.strokes.lastOrNull { it.tool == "day_marker" }
         drawing = Drawing(
             canvasWidth = drawing.canvasWidth,
-            canvasHeight = drawing.canvasHeight
+            canvasHeight = drawing.canvasHeight,
+            strokes = listOfNotNull(marker)
         )
         persist()
         syncManager.sendClear()
+        marker?.let { syncManager.sendStroke(it) }
     }
 
     fun connectRoom(code: String) {
@@ -206,7 +228,11 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshSync() {
-        if (roomCode == null) return
+        if (roomCode == null) {
+            historyLoaded = true
+            ensureToday()
+            return
+        }
         syncManager.reconnectNow()
     }
 
@@ -309,22 +335,21 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setBackgroundPhoto(
-        uri: Uri,
+        bitmap: Bitmap,
+        offsetX: Float,
+        offsetY: Float,
+        scale: Float,
         canvasWidth: Int,
         canvasHeight: Int,
         onResult: (Boolean) -> Unit
     ) {
-        val app = getApplication<Application>()
         viewModelScope.launch {
             val ok = withContext(Dispatchers.IO) {
                 runCatching {
-                    val bitmap = loadScaledBitmap(app, uri)
-                        ?: error("No se pudo leer la foto")
                     val output = ByteArrayOutputStream()
                     if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 75, output)) {
                         error("No se pudo comprimir la foto")
                     }
-                    bitmap.recycle()
                     val base64 = Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
 
                     val background = Stroke(
@@ -332,7 +357,10 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
                         sender = deviceId,
                         createdAt = System.currentTimeMillis(),
                         tool = "background",
-                        imageBase64 = base64
+                        imageBase64 = base64,
+                        imageScale = scale,
+                        imageOffsetX = offsetX,
+                        imageOffsetY = offsetY
                     )
                     val previous = drawing.strokes.filter { it.tool == "background" }
                     drawing = drawing.copy(
@@ -389,43 +417,62 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         syncManager.sendStroke(stroke)
     }
 
-    private fun loadScaledBitmap(app: Application, uri: Uri): Bitmap? {
-        val maxDimension = 1024
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val source = ImageDecoder.createSource(app.contentResolver, uri)
-            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-                val width = info.size.width
-                val height = info.size.height
-                val scale = minOf(1f, maxDimension.toFloat() / maxOf(width, height))
-                decoder.setTargetSize(
-                    (width * scale).toInt().coerceAtLeast(1),
-                    (height * scale).toInt().coerceAtLeast(1)
-                )
-                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+    fun ensureToday() {
+        viewModelScope.launch {
+            val today = LocalDate.now().toString()
+            val marker = drawing.strokes.lastOrNull { it.tool == "day_marker" }
+            val markerDay = marker?.dayKey
+
+            if (markerDay == today) return@launch
+
+            if (markerDay == null) {
+                appendDayMarker(today)
+                return@launch
             }
-        } else {
-            app.contentResolver.openInputStream(uri)?.use { input ->
-                BitmapFactory.decodeStream(input)
-            }?.let { original ->
-                val scale = minOf(
-                    1f,
-                    maxDimension.toFloat() / maxOf(original.width, original.height)
-                )
-                if (scale < 1f) {
-                    val scaled = Bitmap.createScaledBitmap(
-                        original,
-                        (original.width * scale).toInt().coerceAtLeast(1),
-                        (original.height * scale).toInt().coerceAtLeast(1),
-                        true
-                    )
-                    original.recycle()
-                    scaled
-                } else {
-                    original
+
+            val snapshot = drawing
+            val hasContent = snapshot.strokes.any {
+                it.tool != "day_marker" && it.tool != "background_color"
+            }
+            if (hasContent) {
+                withContext(Dispatchers.IO) {
+                    runCatching { historyRepository.archive(markerDay, snapshot) }
                 }
             }
+
+            val newMarker = dayMarker(today)
+            drawing = drawing.copy(strokes = listOf(newMarker))
+            persist()
+            syncManager.sendClear()
+            syncManager.sendStroke(newMarker)
         }
     }
+
+    private fun appendDayMarker(day: String) {
+        val marker = dayMarker(day)
+        drawing = drawing.copy(strokes = drawing.strokes + marker)
+        persist()
+        syncManager.sendStroke(marker)
+    }
+
+    private fun dayMarker(day: String): Stroke {
+        val createdAt = runCatching {
+            LocalDate.parse(day)
+                .atStartOfDay(ZoneId.systemDefault())
+                .toInstant()
+                .toEpochMilli()
+        }.getOrDefault(System.currentTimeMillis())
+
+        return Stroke(
+            id = "day-${roomCode ?: "local"}-$day",
+            sender = deviceId,
+            createdAt = createdAt,
+            tool = "day_marker",
+            dayKey = day
+        )
+    }
+
+
 
     override fun onCleared() {
         syncManager.disconnect()
@@ -438,6 +485,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun applyHistory(result: Result<List<Stroke>>) {
+        historyLoaded = true
         result.onSuccess { remote ->
             clearRedo()
             persistenceAvailable = true
@@ -485,6 +533,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
             persistenceAvailable = false
             Log.w("PaoSync", "No se pudo cargar el historial de la sala", it)
         }
+        ensureToday()
     }
 
     private fun applyRemoteStroke(stroke: Stroke) {

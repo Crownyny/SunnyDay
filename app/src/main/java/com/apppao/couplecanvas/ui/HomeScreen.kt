@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.AlertDialog
@@ -34,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -57,10 +59,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.apppao.couplecanvas.PaoViewModel
 import com.apppao.couplecanvas.WallpaperTarget
-import com.apppao.couplecanvas.data.latestDrawingBitmap
 import com.apppao.couplecanvas.sync.SyncStatus
 import com.apppao.couplecanvas.wallpaper.PaoWallpaperService
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlin.random.Random
 
 private val TitlePhrases = listOf(
@@ -141,7 +144,8 @@ private fun nextTitleIndex(current: Int, size: Int): Int {
 fun HomeScreen(
     vm: PaoViewModel,
     onDraw: () -> Unit,
-    onPair: () -> Unit
+    onPair: () -> Unit,
+    onHistory: () -> Unit
 ) {
     val context = LocalContext.current
     var preview by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -156,7 +160,13 @@ fun HomeScreen(
     }
 
     LaunchedEffect(vm.drawing) {
-        preview = latestDrawingBitmap(context)?.asImageBitmap()
+        val drawing = vm.drawing
+        val width = if (drawing.canvasWidth > 0) drawing.canvasWidth else 720
+        val height = if (drawing.canvasHeight > 0) drawing.canvasHeight else 1280
+        val bitmap = withContext(Dispatchers.Default) {
+            vm.render(drawing, width, height)
+        }
+        preview = bitmap.asImageBitmap()
     }
 
     val applyWallpaper: (WallpaperTarget) -> Unit = { target ->
@@ -331,6 +341,17 @@ fun HomeScreen(
                 Spacer(Modifier.width(6.dp))
                 Text("Fondo")
             }
+        }
+
+        Spacer(Modifier.height(2.dp))
+
+        TextButton(
+            onClick = onHistory,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(Icons.Default.History, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("Historial de dibujos")
         }
     }
 

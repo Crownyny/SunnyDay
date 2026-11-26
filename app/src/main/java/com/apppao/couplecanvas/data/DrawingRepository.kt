@@ -110,7 +110,11 @@ class DrawingRepository(private val context: Context) {
         }
 
         drawing.strokes
-            .filter { it.tool != "background" && it.tool != "background_color" }
+            .filter {
+                it.tool != "background" &&
+                    it.tool != "background_color" &&
+                    it.tool != "day_marker"
+            }
             .forEach { stroke ->
                 if (stroke.tool == "fill") {
                     val point = stroke.points.firstOrNull()
@@ -135,11 +139,13 @@ class DrawingRepository(private val context: Context) {
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
         }.getOrNull() ?: return
 
-        val scale = minOf(width.toFloat() / image.width, height.toFloat() / image.height)
+        val fitScale = minOf(width.toFloat() / image.width, height.toFloat() / image.height)
+        val imageScale = if (stroke.imageScale > 0f) stroke.imageScale else 1f
+        val scale = fitScale * imageScale
         val destinationWidth = image.width * scale
         val destinationHeight = image.height * scale
-        val left = (width - destinationWidth) / 2f
-        val top = (height - destinationHeight) / 2f
+        val left = (width - destinationWidth) / 2f + stroke.imageOffsetX
+        val top = (height - destinationHeight) / 2f + stroke.imageOffsetY
         val imagePaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
         canvas.drawBitmap(

@@ -2,8 +2,10 @@ package com.apppao.couplecanvas.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -13,6 +15,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,6 +50,8 @@ import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,6 +61,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,6 +69,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -77,15 +84,18 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.apppao.couplecanvas.PaoViewModel
+import com.apppao.couplecanvas.data.PhotoLoader
 import com.apppao.couplecanvas.model.DrawPoint
 import com.apppao.couplecanvas.model.Stroke as DrawStroke
 import com.apppao.couplecanvas.sync.SyncStatus
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.min
@@ -120,6 +130,14 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
     var dragStart by remember { mutableStateOf<Offset?>(null) }
     var showColorPicker by remember { mutableStateOf(false) }
     var showMore by remember { mutableStateOf(false) }
+
+    var pendingPhoto by remember { mutableStateOf<Bitmap?>(null) }
+    var pendingPhotoImage by remember { mutableStateOf<ImageBitmap?>(null) }
+    var photoOffset by remember { mutableStateOf(Offset.Zero) }
+    var photoScale by remember { mutableFloatStateOf(1f) }
+    var isPlacingPhoto by remember { mutableStateOf(false) }
+    var isSavingPhoto by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     val drawing = vm.drawing
     val backgroundColor = drawing.strokes
@@ -178,14 +196,66 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
         ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            vm.setBackgroundPhoto(uri, canvasSize.width, canvasSize.height) { ok ->
-                Toast.makeText(
-                    context,
-                    if (ok) "Foto añadida al lienzo" else "No se pudo cargar la foto",
-                    Toast.LENGTH_SHORT
-                ).show()
+            scope.launch {
+                val bitmap = withContext(Dispatchers.IO) {
+                    PhotoLoader.load(context, uri)
+                }
+                if (bitmap != null) {
+                    pendingPhoto?.recycle()
+                    pendingPhoto = bitmap
+                    pendingPhotoImage = bitmap.asImageBitmap()
+                    photoOffset = Offset.Zero
+                    photoScale = 1f
+                    isPlacingPhoto = true
+                } else {
+                    Toast.makeText(
+                        context,
+                        "No se pudo cargar la foto",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
             }
         }
+    }
+
+    val cancelPhotoPlacement: () -> Unit = {
+        pendingPhoto?.recycle()
+        pendingPhoto = null
+        pendingPhotoImage = null
+        isSavingPhoto = false
+        isPlacingPhoto = false
+    }
+
+    val confirmPhotoPlacement: () -> Unit = {
+        val bitmap = pendingPhoto
+        if (bitmap != null && !isSavingPhoto) {
+            isSavingPhoto = true
+            vm.setBackgroundPhoto(
+                bitmap = bitmap,
+                offsetX = photoOffset.x,
+                offsetY = photoOffset.y,
+                scale = photoScale,
+                canvasWidth = canvasSize.width,
+                canvasHeight = canvasSize.height
+            ) { ok ->
+                bitmap.recycle()
+                pendingPhoto = null
+                pendingPhotoImage = null
+                isSavingPhoto = false
+                isPlacingPhoto = false
+                if (!ok) {
+                    Toast.makeText(
+                        context,
+                        "No se pudo guardar la foto",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
+
+    BackHandler(enabled = isPlacingPhoto) {
+        if (!isSavingPhoto) cancelPhotoPlacement()
     }
 
     val commitColor = color.copy(alpha = opacity).toArgb().toLong() and 0xFFFFFFFFL
@@ -227,37 +297,50 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                 .padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = { vm.saveNow(); onBack() }) {
+            IconButton(
+                onClick = {
+                    if (isPlacingPhoto) {
+                        if (!isSavingPhoto) cancelPhotoPlacement()
+                    } else {
+                        vm.saveNow()
+                        onBack()
+                    }
+                }
+            ) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
             }
             Text(
-                text = "Dibujo",
+                text = if (isPlacingPhoto) "Colocar foto" else "Dibujo",
                 style = MaterialTheme.typography.titleMedium
             )
-            if (vm.roomCode != null) {
-                Spacer(Modifier.width(8.dp))
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(
-                            when (vm.syncStatus) {
-                                SyncStatus.Connected -> Color(0xFF2E9E5B)
-                                SyncStatus.Connecting -> Color(0xFFE0A020)
-                                SyncStatus.Disconnected -> Color(0xFF8A8A8A)
-                            }
-                        )
-                )
-            }
-            Spacer(Modifier.weight(1f))
-            IconButton(onClick = { vm.undo() }) {
-                Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Deshacer")
-            }
-            IconButton(onClick = { vm.redo() }, enabled = vm.canRedo) {
-                Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Rehacer")
-            }
-            IconButton(onClick = { vm.clear() }) {
-                Icon(Icons.Default.DeleteSweep, contentDescription = "Limpiar")
+            if (isPlacingPhoto) {
+                Spacer(Modifier.weight(1f))
+            } else {
+                if (vm.roomCode != null) {
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(
+                                when (vm.syncStatus) {
+                                    SyncStatus.Connected -> Color(0xFF2E9E5B)
+                                    SyncStatus.Connecting -> Color(0xFFE0A020)
+                                    SyncStatus.Disconnected -> Color(0xFF8A8A8A)
+                                }
+                            )
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = { vm.undo() }) {
+                    Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Deshacer")
+                }
+                IconButton(onClick = { vm.redo() }, enabled = vm.canRedo) {
+                    Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Rehacer")
+                }
+                IconButton(onClick = { vm.clear() }) {
+                    Icon(Icons.Default.DeleteSweep, contentDescription = "Limpiar")
+                }
             }
         }
 
@@ -269,7 +352,13 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                 .clip(RoundedCornerShape(20.dp))
                 .background(backgroundColor)
                 .onSizeChanged { canvasSize = it }
-                .pointerInput(tool, color, brushWidth, opacity) {
+                .pointerInput(isPlacingPhoto, tool, color, brushWidth, opacity) {
+                    if (isPlacingPhoto) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            photoOffset += pan
+                            photoScale = (photoScale * zoom).coerceIn(0.5f, 3f)
+                        }
+                    } else {
                     when (tool) {
                         DrawTool.Fill -> detectTapGestures { offset ->
                             commitFill(offset)
@@ -335,13 +424,34 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                             }
                         )
                     }
+                    }
                 }
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 drawRect(backgroundColor)
-                committed?.let { image -> drawImage(image) }
+                val photo = pendingPhotoImage
+                if (isPlacingPhoto && photo != null) {
+                    val fit = min(
+                        size.width / photo.width.toFloat(),
+                        size.height / photo.height.toFloat()
+                    )
+                    val drawScale = fit * photoScale
+                    val drawWidth = photo.width * drawScale
+                    val drawHeight = photo.height * drawScale
+                    val left = (size.width - drawWidth) / 2f + photoOffset.x
+                    val top = (size.height - drawHeight) / 2f + photoOffset.y
+                    drawImage(
+                        image = photo,
+                        srcOffset = IntOffset.Zero,
+                        srcSize = IntSize(photo.width, photo.height),
+                        dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
+                        dstSize = IntSize(drawWidth.roundToInt(), drawHeight.roundToInt()),
+                        filterQuality = FilterQuality.High
+                    )
+                } else {
+                    committed?.let { image -> drawImage(image) }
 
-                if (currentPoints.isNotEmpty()) {
+                    if (currentPoints.isNotEmpty()) {
                     val previewColor = if (tool == DrawTool.Eraser) {
                         backgroundColor
                     } else {
@@ -408,9 +518,26 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                         }
                     }
                 }
+                }
+            }
+            if (isPlacingPhoto) {
+                Text(
+                    text = "Arrastra para mover · Pellizca para acercar",
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp)
+                        .background(
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                            shape = RoundedCornerShape(20.dp)
+                        )
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
             }
         }
 
+        Box(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -485,6 +612,35 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                 )
                 Spacer(Modifier.width(48.dp))
             }
+        }
+
+        if (isPlacingPhoto) {
+            Row(
+                modifier = Modifier
+                    .matchParentSize()
+                    .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .clickable(enabled = true, onClick = {})
+                    .padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { if (!isSavingPhoto) cancelPhotoPlacement() },
+                    enabled = !isSavingPhoto,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Cancelar")
+                }
+                Button(
+                    onClick = confirmPhotoPlacement,
+                    enabled = !isSavingPhoto,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Colocar")
+                }
+            }
+        }
         }
     }
 

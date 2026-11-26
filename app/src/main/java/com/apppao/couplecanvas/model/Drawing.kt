@@ -15,7 +15,11 @@ data class Stroke(
     val width: Float = 8f,
     val eraser: Boolean = false,
     val tool: String = "brush",
-    val imageBase64: String? = null
+    val imageBase64: String? = null,
+    val imageScale: Float = 1f,
+    val imageOffsetX: Float = 0f,
+    val imageOffsetY: Float = 0f,
+    val dayKey: String? = null
 )
 
 @Serializable

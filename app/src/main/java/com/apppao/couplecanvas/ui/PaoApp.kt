@@ -44,10 +44,12 @@ fun PaoApp(vm: PaoViewModel = viewModel()) {
     when (screen) {
         "canvas" -> CanvasScreen(vm = vm, onBack = { screen = "home" })
         "pair" -> PairScreen(vm = vm, onBack = { screen = "home" })
+        "history" -> HistoryScreen(onBack = { screen = "home" })
         else -> HomeScreen(
             vm = vm,
             onDraw = { screen = "canvas" },
-            onPair = { screen = "pair" }
+            onPair = { screen = "pair" },
+            onHistory = { screen = "history" }
         )
     }
 }
