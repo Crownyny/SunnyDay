@@ -379,7 +379,7 @@ fun HomeScreen(
                                 style = MaterialTheme.typography.bodyLarge
                             )
                             Text(
-                                text = "Se actualiza solo ~1 s después de cada cambio, mientras conecta2 esté abierta.",
+                                text = "Se actualiza solo ~1 s después de cada cambio, mientras SunnyDay esté abierta.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

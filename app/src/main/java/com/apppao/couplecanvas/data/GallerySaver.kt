@@ -16,7 +16,7 @@ import java.util.Locale
 object GallerySaver {
 
     fun save(context: Context, bitmap: Bitmap): Uri {
-        val name = "conecta2_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.png"
+        val name = "sunnyday_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.png"
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             saveModern(context, bitmap, name)
         } else {
@@ -31,7 +31,7 @@ object GallerySaver {
             put(MediaStore.Images.Media.MIME_TYPE, "image/png")
             put(
                 MediaStore.Images.Media.RELATIVE_PATH,
-                Environment.DIRECTORY_PICTURES + "/Pao"
+                Environment.DIRECTORY_PICTURES + "/SunnyDay"
             )
             put(MediaStore.Images.Media.IS_PENDING, 1)
         }
@@ -60,7 +60,7 @@ object GallerySaver {
     private fun saveLegacy(context: Context, bitmap: Bitmap, name: String): Uri {
         val directory = File(
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
-            "Pao"
+            "SunnyDay"
         )
         if (!directory.exists()) directory.mkdirs()
 
@@ -75,7 +75,7 @@ object GallerySaver {
             context.contentResolver,
             file.absolutePath,
             name,
-            "Dibujo de conecta2"
+            "Dibujo de SunnyDay"
         )
         return if (inserted != null) Uri.parse(inserted) else Uri.fromFile(file)
     }

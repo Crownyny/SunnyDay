@@ -1,4 +1,4 @@
-# conecta2 — lienzo de pareja
+# SunnyDay — lienzo de pareja
 
 App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo en tiempo real con tu pareja.
 

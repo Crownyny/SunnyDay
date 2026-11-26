@@ -5,12 +5,14 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +36,7 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
@@ -103,6 +106,7 @@ private enum class DrawTool(val key: String, val label: String) {
     Line("line", "Línea"),
     Rectangle("rect", "Rectángulo"),
     Ellipse("ellipse", "Círculo"),
+    Fill("fill", "Bote"),
     Eraser("eraser", "Borrador")
 }
 
@@ -122,6 +126,7 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
     var showColorPicker by remember { mutableStateOf(false) }
 
     val drawing = vm.drawing
+    val hasBackground = drawing.strokes.any { it.tool == "background" }
 
     LaunchedEffect(drawing, canvasSize) {
         if (canvasSize.width > 8 && canvasSize.height > 8) {
@@ -165,6 +170,20 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
             permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         } else {
             vm.saveToGallery(saveResult)
+        }
+    }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            vm.setBackgroundPhoto(uri, canvasSize.width, canvasSize.height) { ok ->
+                Toast.makeText(
+                    context,
+                    if (ok) "Foto añadida al lienzo" else "No se pudo cargar la foto",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         }
     }
 
@@ -223,59 +242,77 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                 .background(Color.White)
                 .onSizeChanged { canvasSize = it }
                 .pointerInput(color, brushWidth, tool) {
-                    detectDragGestures(
-                        onDragStart = { offset ->
-                            currentPoints.clear()
-                            currentPoints.add(offset)
-                            dragStart = offset
-                        },
-                        onDrag = { change, _ ->
-                            change.consume()
-                            when (tool) {
-                                DrawTool.Brush, DrawTool.Eraser -> currentPoints.add(change.position)
-                                else -> {
-                                    val start = dragStart
-                                        ?: currentPoints.firstOrNull()
-                                        ?: change.position
-                                    currentPoints.clear()
-                                    currentPoints.add(start)
-                                    currentPoints.add(change.position)
-                                }
-                            }
-                        },
-                        onDragEnd = {
-                            val points = currentPoints.toList()
-                            if (points.isNotEmpty()) {
-                                val documentPoints = when (tool) {
+                    if (tool == DrawTool.Fill) {
+                        detectTapGestures { offset ->
+                            vm.commitStroke(
+                                DrawStroke(
+                                    points = listOf(DrawPoint(offset.x, offset.y)),
+                                    colorArgb = color.toArgb().toLong() and 0xFFFFFFFFL,
+                                    width = 0f,
+                                    eraser = false,
+                                    tool = "fill"
+                                ),
+                                canvasSize.width,
+                                canvasSize.height
+                            )
+                        }
+                    } else {
+                        detectDragGestures(
+                            onDragStart = { offset ->
+                                currentPoints.clear()
+                                currentPoints.add(offset)
+                                dragStart = offset
+                            },
+                            onDrag = { change, _ ->
+                                change.consume()
+                                when (tool) {
                                     DrawTool.Brush, DrawTool.Eraser ->
-                                        points.map { DrawPoint(it.x, it.y) }
+                                        currentPoints.add(change.position)
 
-                                    else -> listOf(
-                                        DrawPoint(points.first().x, points.first().y),
-                                        DrawPoint(points.last().x, points.last().y)
+                                    else -> {
+                                        val start = dragStart
+                                            ?: currentPoints.firstOrNull()
+                                            ?: change.position
+                                        currentPoints.clear()
+                                        currentPoints.add(start)
+                                        currentPoints.add(change.position)
+                                    }
+                                }
+                            },
+                            onDragEnd = {
+                                val points = currentPoints.toList()
+                                if (points.isNotEmpty()) {
+                                    val documentPoints = when (tool) {
+                                        DrawTool.Brush, DrawTool.Eraser ->
+                                            points.map { DrawPoint(it.x, it.y) }
+
+                                        else -> listOf(
+                                            DrawPoint(points.first().x, points.first().y),
+                                            DrawPoint(points.last().x, points.last().y)
+                                        )
+                                    }
+
+                                    vm.commitStroke(
+                                        DrawStroke(
+                                            points = documentPoints,
+                                            colorArgb = color.toArgb().toLong() and 0xFFFFFFFFL,
+                                            width = brushWidth * density,
+                                            eraser = tool == DrawTool.Eraser,
+                                            tool = tool.key
+                                        ),
+                                        canvasSize.width,
+                                        canvasSize.height
                                     )
                                 }
-
-                                vm.commitStroke(
-                                    DrawStroke(
-                                        points = documentPoints,
-                                        colorArgb = color.toArgb().toLong() and 0xFFFFFFFFL,
-                                        width = brushWidth * density,
-                                        eraser = tool == DrawTool.Eraser,
-                                        tool = tool.key
-                                    ),
-                                    canvasSize.width,
-                                    canvasSize.height
-                                )
+                                currentPoints.clear()
+                                dragStart = null
+                            },
+                            onDragCancel = {
+                                currentPoints.clear()
+                                dragStart = null
                             }
-                            currentPoints.clear()
-                            dragStart = null
-                        },
-                        onDragCancel = {
-                            currentPoints.clear()
-                            dragStart = null
-                        }
-                    )
+                        )
+                    }
                 }
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
@@ -372,7 +409,11 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                 )
                 Spacer(Modifier.weight(1f))
                 Text(
-                    text = "${tool.label} · ${brushWidth.toInt()} dp",
+                    text = if (tool == DrawTool.Fill) {
+                        tool.label
+                    } else {
+                        "${tool.label} · ${brushWidth.toInt()} dp"
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -485,6 +526,39 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                 }
 
                 Spacer(Modifier.height(6.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            photoPicker.launch(
+                                PickVisualMediaRequest(
+                                    ActivityResultContracts.PickVisualMedia.ImageOnly
+                                )
+                            )
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Image, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Foto")
+                    }
+
+                    if (hasBackground) {
+                        OutlinedButton(
+                            onClick = { vm.removeBackgroundPhoto() },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Quitar foto")
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
 
                 OutlinedButton(
                     onClick = saveToGallery,

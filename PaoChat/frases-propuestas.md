@@ -1,4 +1,4 @@
-# Propuestas de títulos para conecta2
+# Propuestas de títulos para SunnyDay
 
 **Fuente:** `PaoChat/chat.txt` — 18.121 mensajes entre tú (*You*) y ella (*MyLoveCotton Hipotetica 💘*).
 **Regla aplicada:** los títulos son de ti hacia ella. Por eso:
