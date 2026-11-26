@@ -19,6 +19,7 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.filled.FormatColorFill
 import androidx.compose.material.icons.filled.LineWeight
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Opacity
+import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material3.Icon
@@ -112,6 +114,7 @@ private enum class DrawTool(
     Ellipse("ellipse", "Círculo", Icons.Default.RadioButtonUnchecked),
     Fill("fill", "Bote", Icons.Default.FormatColorFill),
     Eyedropper("eyedropper", "Pipeta", Icons.Default.Colorize),
+    Move("move", "Mover", Icons.Default.PanTool),
     Eraser("eraser", "Borrar", Icons.Default.AutoFixOff)
 }
 
@@ -130,6 +133,8 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
     var dragStart by remember { mutableStateOf<Offset?>(null) }
     var showColorPicker by remember { mutableStateOf(false) }
     var showMore by remember { mutableStateOf(false) }
+    var viewOffset by remember { mutableStateOf(Offset.Zero) }
+    var viewScale by remember { mutableFloatStateOf(1f) }
 
     var pendingPhoto by remember { mutableStateOf<Bitmap?>(null) }
     var pendingPhotoImage by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -146,6 +151,36 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
         ?.let { Color(it.toInt()) }
         ?: Color.White
     val hasPhoto = drawing.strokes.any { it.tool == "background" }
+
+    val sourceWidth = if (drawing.canvasWidth > 0) drawing.canvasWidth else canvasSize.width
+    val sourceHeight = if (drawing.canvasHeight > 0) drawing.canvasHeight else canvasSize.height
+    val fitScale = if (
+        sourceWidth > 0 && sourceHeight > 0 &&
+        canvasSize.width > 0 && canvasSize.height > 0
+    ) {
+        min(
+            canvasSize.width.toFloat() / sourceWidth,
+            canvasSize.height.toFloat() / sourceHeight
+        )
+    } else {
+        1f
+    }
+    val fitOffsetX = (canvasSize.width - sourceWidth * fitScale) / 2f
+    val fitOffsetY = (canvasSize.height - sourceHeight * fitScale) / 2f
+
+    val toBoard: (Offset) -> Offset = { point ->
+        Offset(
+            (point.x - viewOffset.x) / viewScale,
+            (point.y - viewOffset.y) / viewScale
+        )
+    }
+    val toSource: (Offset) -> Offset = { point ->
+        val board = toBoard(point)
+        Offset(
+            (board.x - fitOffsetX) / fitScale,
+            (board.y - fitOffsetY) / fitScale
+        )
+    }
 
     LaunchedEffect(drawing, canvasSize) {
         if (canvasSize.width > 8 && canvasSize.height > 8) {
@@ -206,6 +241,8 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                     pendingPhotoImage = bitmap.asImageBitmap()
                     photoOffset = Offset.Zero
                     photoScale = 1f
+                    viewOffset = Offset.Zero
+                    viewScale = 1f
                     isPlacingPhoto = true
                 } else {
                     Toast.makeText(
@@ -261,9 +298,10 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
     val commitColor = color.copy(alpha = opacity).toArgb().toLong() and 0xFFFFFFFFL
 
     val commitFill: (Offset) -> Unit = { offset ->
+        val point = toSource(offset)
         vm.commitStroke(
             DrawStroke(
-                points = listOf(DrawPoint(offset.x, offset.y)),
+                points = listOf(DrawPoint(point.x, point.y)),
                 colorArgb = commitColor,
                 width = 0f,
                 tool = "fill"
@@ -276,8 +314,9 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
     val sampleColor: (Offset) -> Unit = { offset ->
         val bitmap = committed?.asAndroidBitmap()
         if (bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
-            val x = offset.x.toInt().coerceIn(0, bitmap.width - 1)
-            val y = offset.y.toInt().coerceIn(0, bitmap.height - 1)
+            val boardPoint = toBoard(offset)
+            val x = boardPoint.x.toInt().coerceIn(0, bitmap.width - 1)
+            val y = boardPoint.y.toInt().coerceIn(0, bitmap.height - 1)
             val pixel = bitmap.getPixel(x, y)
             color = Color(pixel)
             vm.rememberColor(pixel.toLong() and 0xFFFFFFFFL)
@@ -344,15 +383,25 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
             }
         }
 
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(backgroundColor)
-                .onSizeChanged { canvasSize = it }
-                .pointerInput(isPlacingPhoto, tool, color, brushWidth, opacity) {
+                .padding(horizontal = 10.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            val boardRatio = 3f / 4f
+            val boardWidth = minOf(maxWidth, maxHeight * boardRatio)
+            val boardHeight = boardWidth / boardRatio
+
+            Box(
+                modifier = Modifier
+                    .width(boardWidth)
+                    .height(boardHeight)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(backgroundColor)
+                    .onSizeChanged { canvasSize = it }
+                    .pointerInput(isPlacingPhoto, tool, color, brushWidth, opacity) {
                     if (isPlacingPhoto) {
                         detectTransformGestures { _, pan, zoom, _ ->
                             photoOffset += pan
@@ -368,52 +417,75 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                             sampleColor(offset)
                         }
 
+                        DrawTool.Move -> detectTransformGestures { centroid, pan, zoom, _ ->
+                            val oldScale = viewScale
+                            val newScale = (viewScale * zoom).coerceIn(1f, 5f)
+                            val factor = newScale / oldScale
+                            viewOffset = centroid - (centroid - viewOffset) * factor + pan
+                            viewScale = newScale
+                        }
+
                         else -> detectDragGestures(
                             onDragStart = { offset ->
-                                currentPoints.clear()
-                                currentPoints.add(offset)
-                                dragStart = offset
+                                if (tool != DrawTool.Move) {
+                                    currentPoints.clear()
+                                    currentPoints.add(offset)
+                                    dragStart = offset
+                                }
                             },
-                            onDrag = { change, _ ->
+                            onDrag = { change, dragAmount ->
                                 change.consume()
-                                when (tool) {
-                                    DrawTool.Brush, DrawTool.Eraser ->
-                                        currentPoints.add(change.position)
+                                if (tool == DrawTool.Move) {
+                                    viewOffset += dragAmount
+                                } else {
+                                    when (tool) {
+                                        DrawTool.Brush, DrawTool.Eraser ->
+                                            currentPoints.add(change.position)
 
-                                    else -> {
-                                        val start = dragStart
-                                            ?: currentPoints.firstOrNull()
-                                            ?: change.position
-                                        currentPoints.clear()
-                                        currentPoints.add(start)
-                                        currentPoints.add(change.position)
+                                        else -> {
+                                            val start = dragStart
+                                                ?: currentPoints.firstOrNull()
+                                                ?: change.position
+                                            currentPoints.clear()
+                                            currentPoints.add(start)
+                                            currentPoints.add(change.position)
+                                        }
                                     }
                                 }
                             },
                             onDragEnd = {
-                                val points = currentPoints.toList()
-                                if (points.isNotEmpty()) {
-                                    val documentPoints = when (tool) {
-                                        DrawTool.Brush, DrawTool.Eraser ->
-                                            points.map { DrawPoint(it.x, it.y) }
+                                if (tool != DrawTool.Move) {
+                                    val points = currentPoints.toList()
+                                    if (points.isNotEmpty()) {
+                                        val documentPoints = when (tool) {
+                                            DrawTool.Brush, DrawTool.Eraser ->
+                                                points.map {
+                                                    val p = toSource(it)
+                                                    DrawPoint(p.x, p.y)
+                                                }
 
-                                        else -> listOf(
-                                            DrawPoint(points.first().x, points.first().y),
-                                            DrawPoint(points.last().x, points.last().y)
+                                            else -> {
+                                                val first = toSource(points.first())
+                                                val last = toSource(points.last())
+                                                listOf(
+                                                    DrawPoint(first.x, first.y),
+                                                    DrawPoint(last.x, last.y)
+                                                )
+                                            }
+                                        }
+
+                                        vm.commitStroke(
+                                            DrawStroke(
+                                                points = documentPoints,
+                                                colorArgb = commitColor,
+                                                width = brushWidth * density,
+                                                eraser = tool == DrawTool.Eraser,
+                                                tool = tool.key
+                                            ),
+                                            canvasSize.width,
+                                            canvasSize.height
                                         )
                                     }
-
-                                    vm.commitStroke(
-                                        DrawStroke(
-                                            points = documentPoints,
-                                            colorArgb = commitColor,
-                                            width = brushWidth * density,
-                                            eraser = tool == DrawTool.Eraser,
-                                            tool = tool.key
-                                        ),
-                                        canvasSize.width,
-                                        canvasSize.height
-                                    )
                                 }
                                 currentPoints.clear()
                                 dragStart = null
@@ -449,7 +521,20 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                         filterQuality = FilterQuality.High
                     )
                 } else {
-                    committed?.let { image -> drawImage(image) }
+                    committed?.let { image ->
+                        drawImage(
+                            image = image,
+                            dstOffset = IntOffset(
+                                viewOffset.x.roundToInt(),
+                                viewOffset.y.roundToInt()
+                            ),
+                            dstSize = IntSize(
+                                (size.width * viewScale).roundToInt(),
+                                (size.height * viewScale).roundToInt()
+                            ),
+                            filterQuality = FilterQuality.High
+                        )
+                    }
 
                     if (currentPoints.isNotEmpty()) {
                     val previewColor = if (tool == DrawTool.Eraser) {
@@ -458,7 +543,8 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                         color.copy(alpha = opacity)
                     }
                     val widthPx =
-                        (if (tool == DrawTool.Eraser) brushWidth * 3f else brushWidth) * density
+                        (if (tool == DrawTool.Eraser) brushWidth * 3f else brushWidth) *
+                            density * fitScale * viewScale
 
                     when (tool) {
                         DrawTool.Line -> {
@@ -535,6 +621,22 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurface
                 )
             }
+            if (!isPlacingPhoto && tool == DrawTool.Move) {
+                Text(
+                    text = "Arrastra para mover · Pellizca para zoom",
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp)
+                        .background(
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                            shape = RoundedCornerShape(20.dp)
+                        )
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
         }
 
         Box(modifier = Modifier.fillMaxWidth()) {
@@ -558,7 +660,14 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                     ToolButton(
                         tool = candidate,
                         selected = tool == candidate,
-                        onClick = { tool = candidate }
+                        onClick = {
+                            if (tool == candidate && candidate == DrawTool.Move) {
+                                viewOffset = Offset.Zero
+                                viewScale = 1f
+                            } else {
+                                tool = candidate
+                            }
+                        }
                     )
                 }
             }

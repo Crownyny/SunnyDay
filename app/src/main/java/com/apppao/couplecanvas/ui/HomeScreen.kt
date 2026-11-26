@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.History
@@ -145,17 +146,23 @@ fun HomeScreen(
     vm: PaoViewModel,
     onDraw: () -> Unit,
     onPair: () -> Unit,
-    onHistory: () -> Unit
+    onHistory: () -> Unit,
+    onMessages: () -> Unit
 ) {
     val context = LocalContext.current
     var preview by remember { mutableStateOf<ImageBitmap?>(null) }
     var showWallpaperDialog by remember { mutableStateOf(false) }
-    var titleIndex by remember { mutableIntStateOf(Random.nextInt(TitlePhrases.size)) }
 
-    LaunchedEffect(Unit) {
+    val phrases = remember(vm.partnerTitleMessages) {
+        (vm.partnerTitleMessages.map { it.text } + TitlePhrases).distinct()
+    }
+    var titleIndex by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(phrases.size) {
+        if (titleIndex > phrases.lastIndex) titleIndex = 0
         while (true) {
             delay(25_000)
-            titleIndex = nextTitleIndex(titleIndex, TitlePhrases.size)
+            titleIndex = nextTitleIndex(titleIndex, phrases.size)
         }
     }
 
@@ -192,7 +199,7 @@ fun HomeScreen(
             .onFailure {
                 Toast.makeText(
                     context,
-                    "Abre Ajustes → Fondo de pantalla → Fondos animados → Pao",
+                    "Abre Ajustes → Fondo de pantalla → Fondos animados → SunnyDay",
                     Toast.LENGTH_LONG
                 ).show()
             }
@@ -206,7 +213,7 @@ fun HomeScreen(
             .padding(horizontal = 24.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        val currentTitle = TitlePhrases[titleIndex]
+        val currentTitle = phrases.getOrNull(titleIndex) ?: "Te amuu <3"
         val titleFontSize = when {
             currentTitle.length <= 22 -> 34.sp
             currentTitle.length <= 32 -> 30.sp
@@ -224,7 +231,7 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable {
-                    titleIndex = nextTitleIndex(titleIndex, TitlePhrases.size)
+                    titleIndex = nextTitleIndex(titleIndex, phrases.size)
                 }
         )
         Text(
@@ -345,13 +352,23 @@ fun HomeScreen(
 
         Spacer(Modifier.height(2.dp))
 
-        TextButton(
-            onClick = onHistory,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Icon(Icons.Default.History, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text("Historial de dibujos")
+        Row(modifier = Modifier.fillMaxWidth()) {
+            TextButton(
+                onClick = onHistory,
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(Icons.Default.History, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Historial")
+            }
+            TextButton(
+                onClick = onMessages,
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(Icons.Default.Chat, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Mensajes")
+            }
         }
     }
 

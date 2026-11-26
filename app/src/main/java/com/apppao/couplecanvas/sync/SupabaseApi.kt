@@ -1,6 +1,7 @@
 package com.apppao.couplecanvas.sync
 
 import com.apppao.couplecanvas.model.Stroke
+import com.apppao.couplecanvas.model.TitleMessage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
@@ -81,6 +82,61 @@ class SupabaseApi(
         postRpc(
             "pao_clear_room",
             buildJsonObject { put("p_room", room) }
+        )
+    }
+
+    suspend fun fetchMessages(): List<TitleMessage> = withContext(Dispatchers.IO) {
+        val body = buildJsonObject { put("p_room", room) }
+        val request = requestBuilder("pao_get_messages")
+            .post(body.toString().toRequestBody(jsonMedia))
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                error("pao_get_messages HTTP ${response.code}: ${response.body?.string()}")
+            }
+            val text = response.body?.string().orEmpty()
+            if (text.isBlank()) {
+                emptyList()
+            } else {
+                json.decodeFromString(ListSerializer(TitleMessage.serializer()), text)
+            }
+        }
+    }
+
+    suspend fun addMessage(message: TitleMessage) {
+        postRpc(
+            "pao_add_message",
+            buildJsonObject {
+                put("p_room", room)
+                put("p_id", message.id)
+                put("p_author", message.author)
+                put("p_text", message.text)
+                put("p_created_at", message.createdAt)
+                put("p_updated_at", message.updatedAt)
+            }
+        )
+    }
+
+    suspend fun updateMessage(message: TitleMessage, text: String, updatedAt: Long) {
+        postRpc(
+            "pao_update_message",
+            buildJsonObject {
+                put("p_room", room)
+                put("p_id", message.id)
+                put("p_text", text)
+                put("p_updated_at", updatedAt)
+            }
+        )
+    }
+
+    suspend fun deleteMessage(messageId: String) {
+        postRpc(
+            "pao_delete_message",
+            buildJsonObject {
+                put("p_room", room)
+                put("p_id", messageId)
+            }
         )
     }
 

@@ -18,7 +18,9 @@ import com.apppao.couplecanvas.data.HistoryRepository
 import com.apppao.couplecanvas.data.notifyDrawingUpdated
 import com.apppao.couplecanvas.model.Drawing
 import com.apppao.couplecanvas.model.Stroke
+import com.apppao.couplecanvas.model.TitleMessage
 import com.apppao.couplecanvas.service.KeepAliveService
+import com.apppao.couplecanvas.sync.SupabaseApi
 import com.apppao.couplecanvas.sync.SyncManager
 import com.apppao.couplecanvas.sync.SyncStatus
 import com.apppao.couplecanvas.widget.PaoWidgetProvider
@@ -54,7 +56,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         android.content.Context.MODE_PRIVATE
     )
 
-    private val deviceId: String = preferences.getString("device_id", null)
+    val deviceId: String = preferences.getString("device_id", null)
         ?: UUID.randomUUID().toString().also {
             preferences.edit().putString("device_id", it).apply()
         }
@@ -96,6 +98,17 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     var keepAlive by mutableStateOf(preferences.getBoolean("keep_alive", false))
         private set
 
+    var titleMessages by mutableStateOf<List<TitleMessage>>(emptyList())
+        private set
+
+    var partnerTitleMessages by mutableStateOf<List<TitleMessage>>(emptyList())
+        private set
+
+    var messagesAvailable by mutableStateOf(true)
+        private set
+
+    private var messageApi: SupabaseApi? = null
+
     private val redoStack = ArrayDeque<Stroke>()
     private var wallpaperJob: Job? = null
 
@@ -128,6 +141,9 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
 
                 override fun onStatus(status: SyncStatus) {
                     syncStatus = status
+                    if (status == SyncStatus.Connected) {
+                        loadMessages()
+                    }
                 }
             }
         )
@@ -144,6 +160,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
             ensureToday()
         }
         updateKeepAliveService()
+        configureMessages()
     }
 
     fun commitStroke(stroke: Stroke, canvasWidth: Int, canvasHeight: Int) {
@@ -160,10 +177,14 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
             sender = deviceId,
             createdAt = System.currentTimeMillis()
         )
+        val hasSource = drawing.canvasWidth > 0 &&
+            drawing.canvasHeight > 0 &&
+            drawing.strokes.any { it.tool != "day_marker" }
+
         drawing = drawing.copy(
             strokes = drawing.strokes + identified,
-            canvasWidth = canvasWidth,
-            canvasHeight = canvasHeight
+            canvasWidth = if (hasSource) drawing.canvasWidth else canvasWidth,
+            canvasHeight = if (hasSource) drawing.canvasHeight else canvasHeight
         )
         persist()
         syncManager.sendStroke(identified)
@@ -219,6 +240,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
             syncManager.disconnect()
         }
         updateKeepAliveService()
+        configureMessages()
     }
 
     fun newRoomCode(): String {
@@ -243,6 +265,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         syncManager.reconnectNow()
+        loadMessages()
     }
 
     fun setKeepAliveEnabled(enabled: Boolean) {
@@ -258,6 +281,113 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
             runCatching { ContextCompat.startForegroundService(app, intent) }
         } else {
             runCatching { app.stopService(intent) }
+        }
+    }
+
+    private fun configureMessages() {
+        val room = roomCode
+        messageApi = room?.takeIf { it.isNotBlank() }?.let {
+            SupabaseApi(BuildConfig.SUPABASE_URL, BuildConfig.SUPABASE_KEY, it)
+        }
+        if (messageApi == null) {
+            titleMessages = emptyList()
+            partnerTitleMessages = emptyList()
+        } else {
+            loadMessages()
+        }
+    }
+
+    fun loadMessages() {
+        val api = messageApi ?: return
+        viewModelScope.launch {
+            runCatching { api.fetchMessages() }
+                .onSuccess { messages ->
+                    applyMessages(messages)
+                    messagesAvailable = true
+                }
+                .onFailure {
+                    messagesAvailable = false
+                    Log.w("PaoMessages", "No se pudieron cargar los mensajes", it)
+                }
+        }
+    }
+
+    private fun applyMessages(messages: List<TitleMessage>) {
+        titleMessages = messages
+        partnerTitleMessages = messages.filter { it.author != deviceId }
+    }
+
+    fun addTitleMessage(text: String, onResult: (Boolean) -> Unit) {
+        val api = messageApi ?: return onResult(false)
+        val trimmed = text.trim().take(80)
+        if (trimmed.isEmpty()) return onResult(false)
+
+        val now = System.currentTimeMillis()
+        val message = TitleMessage(
+            id = UUID.randomUUID().toString(),
+            author = deviceId,
+            text = trimmed,
+            createdAt = now,
+            updatedAt = now
+        )
+
+        viewModelScope.launch {
+            val ok = runCatching {
+                api.addMessage(message)
+                true
+            }.getOrDefault(false)
+
+            if (ok) {
+                applyMessages(titleMessages + message)
+                messagesAvailable = true
+            }
+            onResult(ok)
+        }
+    }
+
+    fun updateTitleMessage(
+        message: TitleMessage,
+        text: String,
+        onResult: (Boolean) -> Unit
+    ) {
+        val api = messageApi ?: return onResult(false)
+        val trimmed = text.trim().take(80)
+        if (trimmed.isEmpty()) return onResult(false)
+
+        val now = System.currentTimeMillis()
+        viewModelScope.launch {
+            val ok = runCatching {
+                api.updateMessage(message, trimmed, now)
+                true
+            }.getOrDefault(false)
+
+            if (ok) {
+                applyMessages(
+                    titleMessages.map {
+                        if (it.id == message.id) {
+                            it.copy(text = trimmed, updatedAt = now)
+                        } else {
+                            it
+                        }
+                    }
+                )
+            }
+            onResult(ok)
+        }
+    }
+
+    fun deleteTitleMessage(message: TitleMessage, onResult: (Boolean) -> Unit) {
+        val api = messageApi ?: return onResult(false)
+        viewModelScope.launch {
+            val ok = runCatching {
+                api.deleteMessage(message.id)
+                true
+            }.getOrDefault(false)
+
+            if (ok) {
+                applyMessages(titleMessages.filterNot { it.id == message.id })
+            }
+            onResult(ok)
         }
     }
 
@@ -377,6 +507,49 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     val base64 = Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
 
+                    val sourceWidth = if (drawing.canvasWidth > 0) {
+                        drawing.canvasWidth
+                    } else {
+                        canvasWidth
+                    }
+                    val sourceHeight = if (drawing.canvasHeight > 0) {
+                        drawing.canvasHeight
+                    } else {
+                        canvasHeight
+                    }
+                    val boardWidth = canvasWidth.toFloat().coerceAtLeast(1f)
+                    val boardHeight = canvasHeight.toFloat().coerceAtLeast(1f)
+                    val safeSourceWidth = sourceWidth.coerceAtLeast(1).toFloat()
+                    val safeSourceHeight = sourceHeight.coerceAtLeast(1).toFloat()
+                    val imageWidth = bitmap.width.toFloat().coerceAtLeast(1f)
+                    val imageHeight = bitmap.height.toFloat().coerceAtLeast(1f)
+
+                    val boardFit = minOf(boardWidth / imageWidth, boardHeight / imageHeight)
+                    val sourceFit = minOf(
+                        safeSourceWidth / imageWidth,
+                        safeSourceHeight / imageHeight
+                    )
+
+                    val boardDrawWidth = imageWidth * boardFit * scale
+                    val boardDrawHeight = imageHeight * boardFit * scale
+                    val boardLeft = (boardWidth - boardDrawWidth) / 2f + offsetX
+                    val boardTop = (boardHeight - boardDrawHeight) / 2f + offsetY
+
+                    val renderFit = minOf(
+                        boardWidth / safeSourceWidth,
+                        boardHeight / safeSourceHeight
+                    )
+                    val renderOffsetX = (boardWidth - safeSourceWidth * renderFit) / 2f
+                    val renderOffsetY = (boardHeight - safeSourceHeight * renderFit) / 2f
+                    val sourceLeft = (boardLeft - renderOffsetX) / renderFit
+                    val sourceTop = (boardTop - renderOffsetY) / renderFit
+                    val sourceDrawWidth = imageWidth * sourceFit * scale
+                    val sourceDrawHeight = imageHeight * sourceFit * scale
+                    val storedOffsetX =
+                        sourceLeft - (safeSourceWidth - sourceDrawWidth) / 2f
+                    val storedOffsetY =
+                        sourceTop - (safeSourceHeight - sourceDrawHeight) / 2f
+
                     val background = Stroke(
                         id = UUID.randomUUID().toString(),
                         sender = deviceId,
@@ -384,8 +557,8 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
                         tool = "background",
                         imageBase64 = base64,
                         imageScale = scale,
-                        imageOffsetX = offsetX,
-                        imageOffsetY = offsetY
+                        imageOffsetX = storedOffsetX,
+                        imageOffsetY = storedOffsetY
                     )
                     val previous = drawing.strokes.filter { it.tool == "background" }
                     drawing = drawing.copy(

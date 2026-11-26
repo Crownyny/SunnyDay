@@ -2,7 +2,7 @@
 
 App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo en tiempo real con tu pareja.
 
-## Estado actual (v0.8.0)
+## Estado actual (v0.9.0)
 
 - **Nombre SunnyDay** e **icono del sol** (Icon.png adaptativo).
 - **Título con 62 frases** sacadas de la conversación: rota sola cada 25 s y cambia al tocarlo.
@@ -15,6 +15,8 @@ App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo
 - **Reinicio diario:** al cambiar el día se archiva el dibujo anterior y el lienzo empieza limpio.
 - **Historial de dibujos:** cuadrícula por día con visor y opción de guardar en galería.
 - **Conexión en segundo plano:** interruptor en «Pareja» con notificación fija; acceso directo a la optimización de batería.
+- **Tablero consistente:** proporción fija 3:4 en todos los dispositivos, con herramienta **Mover** (arrastrar y pellizcar para zoom 1×–5×).
+- **Mensajes de título compartidos:** cada uno escribe, edita y borra sus mensajes; los del otro aparecen en tu inicio (y viceversa).
 - **Grosor ajustable** con deslizador (2–40 dp).
 - **Deshacer y rehacer**.
 - **Guardar el dibujo actual en la galería** (Pictures/SunnyDay).
@@ -32,6 +34,8 @@ App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo
 3. Listo. La app ya puede guardar y recuperar los trazos de cada sala.
 
 El esquema crea la tabla `pao_strokes` con RLS activado y sin políticas directas: el cliente solo accede mediante las funciones `pao_get_strokes`, `pao_add_stroke`, `pao_delete_stroke` y `pao_clear_room`.
+
+También crea `pao_messages` para los mensajes de título compartidos. Si ya ejecutaste una versión anterior del esquema, vuelve a ejecutar el archivo completo: es idempotente y añade lo que falta.
 
 ## Cómo usar la sincronización
 

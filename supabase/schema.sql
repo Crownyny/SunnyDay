@@ -74,3 +74,90 @@ grant execute on function public.pao_get_strokes(text) to anon, authenticated;
 grant execute on function public.pao_add_stroke(text, text, text, jsonb, bigint) to anon, authenticated;
 grant execute on function public.pao_delete_stroke(text, text) to anon, authenticated;
 grant execute on function public.pao_clear_room(text) to anon, authenticated;
+
+-- Mensajes de título compartidos
+create table if not exists public.pao_messages (
+    id text primary key,
+    room text not null,
+    author text not null,
+    text text not null,
+    created_at bigint not null,
+    updated_at bigint not null
+);
+
+create index if not exists pao_messages_room_idx
+    on public.pao_messages (room, created_at);
+
+alter table public.pao_messages enable row level security;
+
+create or replace function public.pao_get_messages(p_room text)
+returns setof jsonb
+language sql
+security definer
+set search_path = public
+as $$
+    select jsonb_build_object(
+        'id', id,
+        'author', author,
+        'text', text,
+        'createdAt', created_at,
+        'updatedAt', updated_at
+    )
+    from public.pao_messages
+    where room = p_room
+    order by created_at;
+$$;
+
+create or replace function public.pao_add_message(
+    p_room text,
+    p_id text,
+    p_author text,
+    p_text text,
+    p_created_at bigint,
+    p_updated_at bigint
+)
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+    insert into public.pao_messages (id, room, author, text, created_at, updated_at)
+    values (p_id, p_room, p_author, p_text, p_created_at, p_updated_at)
+    on conflict (id) do nothing;
+$$;
+
+create or replace function public.pao_update_message(
+    p_room text,
+    p_id text,
+    p_text text,
+    p_updated_at bigint
+)
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+    update public.pao_messages
+    set text = p_text, updated_at = p_updated_at
+    where room = p_room and id = p_id;
+$$;
+
+create or replace function public.pao_delete_message(p_room text, p_id text)
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+    delete from public.pao_messages
+    where room = p_room and id = p_id;
+$$;
+
+revoke all on function public.pao_get_messages(text) from public;
+revoke all on function public.pao_add_message(text, text, text, text, bigint, bigint) from public;
+revoke all on function public.pao_update_message(text, text, text, bigint) from public;
+revoke all on function public.pao_delete_message(text, text) from public;
+
+grant execute on function public.pao_get_messages(text) to anon, authenticated;
+grant execute on function public.pao_add_message(text, text, text, text, bigint, bigint) to anon, authenticated;
+grant execute on function public.pao_update_message(text, text, text, bigint) to anon, authenticated;
+grant execute on function public.pao_delete_message(text, text) to anon, authenticated;

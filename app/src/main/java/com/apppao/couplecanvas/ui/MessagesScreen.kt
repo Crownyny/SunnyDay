@@ -1,0 +1,286 @@
+package com.apppao.couplecanvas.ui
+
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.apppao.couplecanvas.PaoViewModel
+import com.apppao.couplecanvas.model.TitleMessage
+
+@Composable
+fun MessagesScreen(vm: PaoViewModel, onBack: () -> Unit) {
+    val context = LocalContext.current
+    var newText by remember { mutableStateOf("") }
+    var editing by remember { mutableStateOf<TitleMessage?>(null) }
+    var deleting by remember { mutableStateOf<TitleMessage?>(null) }
+
+    LaunchedEffect(Unit) {
+        vm.loadMessages()
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .systemBarsPadding()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
+            }
+            Text(
+                text = "Mensajes",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+
+        Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+            Text(
+                text = "Los mensajes que escribas aparecen en el inicio de Pao. Los que escriba Pao aparecen en el tuyo.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (vm.roomCode == null) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Conecta una sala para compartir mensajes.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = newText,
+                    onValueChange = { newText = it.take(80) },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("Nuevo mensaje para Pao") },
+                    singleLine = true
+                )
+                Spacer(Modifier.width(8.dp))
+                IconButton(
+                    onClick = {
+                        vm.addTitleMessage(newText) { ok ->
+                            if (ok) {
+                                newText = ""
+                                Toast.makeText(
+                                    context,
+                                    "Mensaje añadido",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    "No se pudo añadir el mensaje",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    },
+                    enabled = newText.isNotBlank()
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "Añadir mensaje")
+                }
+            }
+
+            if (!vm.messagesAvailable) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Falta configurar los mensajes en Supabase. Ejecuta el SQL actualizado (supabase/schema.sql).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        if (vm.titleMessages.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Todavía no hay mensajes.\nEscribe el primero para Pao.",
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(vm.titleMessages, key = { it.id }) { message ->
+                    val mine = message.author == vm.deviceId
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surface
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = message.text,
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = if (mine) "Tú" else "Pao",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            if (mine) {
+                                IconButton(onClick = { editing = message }) {
+                                    Icon(Icons.Default.Edit, contentDescription = "Editar")
+                                }
+                                IconButton(onClick = { deleting = message }) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Eliminar")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    editing?.let { message ->
+        var text by remember(message.id) { mutableStateOf(message.text) }
+
+        AlertDialog(
+            onDismissRequest = { editing = null },
+            title = { Text("Editar mensaje") },
+            text = {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.take(80) },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        vm.updateTitleMessage(message, text) { ok ->
+                            if (ok) {
+                                editing = null
+                                Toast.makeText(
+                                    context,
+                                    "Mensaje actualizado",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    "No se pudo actualizar",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    },
+                    enabled = text.isNotBlank()
+                ) {
+                    Text("Guardar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editing = null }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
+    deleting?.let { message ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("¿Eliminar mensaje?") },
+            text = { Text(message.text) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        vm.deleteTitleMessage(message) { ok ->
+                            if (ok) {
+                                deleting = null
+                                Toast.makeText(
+                                    context,
+                                    "Mensaje eliminado",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    "No se pudo eliminar",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    }
+                ) {
+                    Text("Eliminar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleting = null }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+}
