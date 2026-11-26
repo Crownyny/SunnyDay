@@ -2,6 +2,7 @@ package com.apppao.couplecanvas
 
 import android.app.Application
 import android.app.WallpaperManager
+import android.content.Intent
 import android.graphics.Bitmap
 import android.util.Base64
 import android.util.Log
@@ -10,12 +11,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.core.content.ContextCompat
 import com.apppao.couplecanvas.data.DrawingRepository
 import com.apppao.couplecanvas.data.GallerySaver
 import com.apppao.couplecanvas.data.HistoryRepository
 import com.apppao.couplecanvas.data.notifyDrawingUpdated
 import com.apppao.couplecanvas.model.Drawing
 import com.apppao.couplecanvas.model.Stroke
+import com.apppao.couplecanvas.service.KeepAliveService
 import com.apppao.couplecanvas.sync.SyncManager
 import com.apppao.couplecanvas.sync.SyncStatus
 import com.apppao.couplecanvas.widget.PaoWidgetProvider
@@ -90,6 +93,9 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     )
         private set
 
+    var keepAlive by mutableStateOf(preferences.getBoolean("keep_alive", false))
+        private set
+
     private val redoStack = ArrayDeque<Stroke>()
     private var wallpaperJob: Job? = null
 
@@ -137,6 +143,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
             historyLoaded = true
             ensureToday()
         }
+        updateKeepAliveService()
     }
 
     fun commitStroke(stroke: Stroke, canvasWidth: Int, canvasHeight: Int) {
@@ -211,6 +218,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             syncManager.disconnect()
         }
+        updateKeepAliveService()
     }
 
     fun newRoomCode(): String {
@@ -228,12 +236,29 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshSync() {
+        updateKeepAliveService()
         if (roomCode == null) {
             historyLoaded = true
             ensureToday()
             return
         }
         syncManager.reconnectNow()
+    }
+
+    fun setKeepAliveEnabled(enabled: Boolean) {
+        keepAlive = enabled
+        preferences.edit().putBoolean("keep_alive", enabled).apply()
+        updateKeepAliveService()
+    }
+
+    private fun updateKeepAliveService() {
+        val app = getApplication<Application>()
+        val intent = Intent(app, KeepAliveService::class.java)
+        if (keepAlive && !roomCode.isNullOrBlank()) {
+            runCatching { ContextCompat.startForegroundService(app, intent) }
+        } else {
+            runCatching { app.stopService(intent) }
+        }
     }
 
     fun setAsWallpaper(target: WallpaperTarget, onDone: (Boolean) -> Unit) {
@@ -476,6 +501,8 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         syncManager.disconnect()
+        val app = getApplication<Application>()
+        app.stopService(Intent(app, KeepAliveService::class.java))
         super.onCleared()
     }
 

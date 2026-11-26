@@ -1,5 +1,14 @@
 package com.apppao.couplecanvas.ui
 
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,8 +22,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
@@ -23,7 +34,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,10 +46,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import com.apppao.couplecanvas.PaoViewModel
 import com.apppao.couplecanvas.sync.SyncStatus
 
@@ -45,11 +60,21 @@ fun PairScreen(vm: PaoViewModel, onBack: () -> Unit) {
     var code by remember { mutableStateOf(vm.roomCode.orEmpty()) }
     var message by remember { mutableStateOf<String?>(null) }
 
+    val context = LocalContext.current
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            message = "Activa las notificaciones para ver el aviso de conexión"
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .systemBarsPadding()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp, vertical = 8.dp)
     ) {
         Row(
@@ -137,6 +162,57 @@ fun PairScreen(vm: PaoViewModel, onBack: () -> Unit) {
             )
         }
 
+        Spacer(Modifier.height(20.dp))
+
+        Text(
+            text = "Segundo plano",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "Mantener conexión al salir",
+                    style = MaterialTheme.typography.bodyLarge
+                )
+                Text(
+                    text = "Evita que se desconecte al pasar la app a segundo plano. Muestra una notificación fija.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = vm.keepAlive,
+                onCheckedChange = { enabled ->
+                    vm.setKeepAliveEnabled(enabled)
+                    if (enabled &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.POST_NOTIFICATIONS
+                        ) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        notificationPermissionLauncher.launch(
+                            Manifest.permission.POST_NOTIFICATIONS
+                        )
+                    }
+                }
+            )
+        }
+        if (vm.roomCode == null) {
+            Text(
+                text = "Conecta una sala para que la conexión se mantenga.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (vm.keepAlive) {
+            TextButton(onClick = { openBatterySettings(context) }) {
+                Text("Permitir en segundo plano (batería)")
+            }
+        }
+
         Spacer(Modifier.height(24.dp))
 
         Text(
@@ -147,10 +223,21 @@ fun PairScreen(vm: PaoViewModel, onBack: () -> Unit) {
         Spacer(Modifier.height(6.dp))
         Text(
             text = "• Botón «Fondo»: fija el último dibujo como fondo al instante.\n" +
-                "• Widget: mantén pulsado el inicio → Widgets → Pao.\n" +
-                "• Fondo animado: Ajustes → Fondo de pantalla → Fondos animados → Pao.",
+                "• Widget: mantén pulsado el inicio → Widgets → SunnyDay.\n" +
+                "• Fondo animado: Ajustes → Fondo de pantalla → Fondos animados → SunnyDay.",
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+    }
+}
+
+private fun openBatterySettings(context: Context) {
+    val packageUri = Uri.parse("package:${context.packageName}")
+    val request = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+        .setData(packageUri)
+    runCatching { context.startActivity(request) }.onFailure {
+        runCatching {
+            context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }
     }
 }
 
