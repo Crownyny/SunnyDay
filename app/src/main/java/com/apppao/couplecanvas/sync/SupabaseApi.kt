@@ -118,26 +118,31 @@ class SupabaseApi(
         )
     }
 
-    suspend fun updateMessage(message: TitleMessage, text: String, updatedAt: Long) {
+    suspend fun updateMessage(
+        message: TitleMessage,
+        text: String,
+        updatedAt: Long,
+        author: String
+    ) {
         postRpc(
             "pao_update_message",
             buildJsonObject {
                 put("p_room", room)
                 put("p_id", message.id)
-                put("p_author", message.author)
+                put("p_author", author)
                 put("p_text", text)
                 put("p_updated_at", updatedAt)
             }
         )
     }
 
-    suspend fun deleteMessage(message: TitleMessage) {
+    suspend fun deleteMessage(message: TitleMessage, author: String) {
         postRpc(
             "pao_delete_message",
             buildJsonObject {
                 put("p_room", room)
                 put("p_id", message.id)
-                put("p_author", message.author)
+                put("p_author", author)
             }
         )
     }

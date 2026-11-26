@@ -173,7 +173,7 @@ fun MessagesScreen(vm: PaoViewModel, onBack: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(vm.titleMessages, key = { it.id }) { message ->
-                    val mine = message.author == vm.authorId
+                    val mine = vm.profile != null && message.author == vm.authorId
                     Card(
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(

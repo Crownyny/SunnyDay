@@ -51,7 +51,7 @@ enum class WallpaperTarget(val key: String) {
 
 /** Identidad elegida en este teléfono: separa los mensajes de cada persona. */
 enum class AppProfile(val key: String, val label: String) {
-    Yo("yo", "Yo"),
+    Yo("yo", "Julio"),
     Pao("pao", "Pao");
 
     companion object {
@@ -382,16 +382,16 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Si este teléfono ya escribió mensajes en la sala, es el de Pao (los del
-     * dueño usan el autor histórico phone-1). Así puede escribir sin elegir nada.
+     * Si este teléfono ya firmó mensajes en la sala, es el de Pao aunque se
+     * hubiera elegido «Julio» por error. Los mensajes del dueño usan phone-1.
      */
     private fun inferProfileFromMessages(messages: List<TitleMessage>) {
-        if (profile != null) return
         if (deviceId == AppProfile.YO_AUTHOR_ID) return
-        if (messages.any { it.author == deviceId }) {
-            profile = AppProfile.Pao
-            preferences.edit().putString("profile", AppProfile.Pao.key).apply()
-        }
+        if (!messages.any { it.author == deviceId }) return
+        if (profile == AppProfile.Pao) return
+
+        profile = AppProfile.Pao
+        preferences.edit().putString("profile", AppProfile.Pao.key).apply()
     }
 
     private fun applyMessages(messages: List<TitleMessage>) {
@@ -482,7 +482,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         val now = System.currentTimeMillis()
         viewModelScope.launch {
             val ok = runCatching {
-                api.updateMessage(message, trimmed, now)
+                api.updateMessage(message, trimmed, now, authorId)
                 true
             }.onFailure {
                 messagesAvailable = false
@@ -510,7 +510,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             val ok = runCatching {
-                api.deleteMessage(message)
+                api.deleteMessage(message, authorId)
                 true
             }.onFailure {
                 messagesAvailable = false

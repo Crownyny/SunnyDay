@@ -37,6 +37,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +61,7 @@ import com.apppao.couplecanvas.sync.SyncStatus
 fun PairScreen(vm: PaoViewModel, onBack: () -> Unit) {
     var code by remember { mutableStateOf(vm.roomCode.orEmpty()) }
     var message by remember { mutableStateOf<String?>(null) }
+    var pendingProfile by remember { mutableStateOf<AppProfile?>(null) }
 
     val context = LocalContext.current
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -157,13 +159,13 @@ fun PairScreen(vm: PaoViewModel, onBack: () -> Unit) {
         Spacer(Modifier.height(24.dp))
 
         Text(
-            text = "¿Quién eres?",
+            text = "¿Quién usa este teléfono?",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "Elige el nombre de este teléfono. Los mensajes se separan por persona: los tuyos aparecen en el inicio del otro y solo tú puedes editarlos.",
+            text = "Elige Julio o Pao. Cada uno solo puede editar sus propios mensajes.",
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.height(10.dp))
@@ -171,7 +173,7 @@ fun PairScreen(vm: PaoViewModel, onBack: () -> Unit) {
             AppProfile.entries.forEach { option ->
                 if (vm.profile == option) {
                     Button(
-                        onClick = { vm.selectProfile(option) },
+                        onClick = { pendingProfile = option },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(14.dp)
                     ) {
@@ -179,7 +181,7 @@ fun PairScreen(vm: PaoViewModel, onBack: () -> Unit) {
                     }
                 } else {
                     OutlinedButton(
-                        onClick = { vm.selectProfile(option) },
+                        onClick = { pendingProfile = option },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(14.dp)
                     ) {
@@ -271,6 +273,34 @@ fun PairScreen(vm: PaoViewModel, onBack: () -> Unit) {
                 "• Widget: mantén pulsado el inicio → Widgets → SunnyDay.\n" +
                 "• Fondo animado: Ajustes → Fondo de pantalla → Fondos animados → SunnyDay.",
             color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+
+    pendingProfile?.let { option ->
+        AlertDialog(
+            onDismissRequest = { pendingProfile = null },
+            title = { Text("¿Este teléfono es de ${option.label}?") },
+            text = {
+                Text(
+                    "Los mensajes que escribas se guardarán como de ${option.label}. " +
+                        "Solo ${option.label} podrá editarlos o borrarlos."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        vm.selectProfile(option)
+                        pendingProfile = null
+                    }
+                ) {
+                    Text("Sí, soy ${option.label}")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingProfile = null }) {
+                    Text("Cancelar")
+                }
+            }
         )
     }
 }
