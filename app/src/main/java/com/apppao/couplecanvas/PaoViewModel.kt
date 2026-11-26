@@ -16,6 +16,7 @@ import com.apppao.couplecanvas.data.DrawingRepository
 import com.apppao.couplecanvas.data.DefaultTitleMessages
 import com.apppao.couplecanvas.data.GallerySaver
 import com.apppao.couplecanvas.data.HistoryRepository
+import com.apppao.couplecanvas.data.WallpaperCrop
 import com.apppao.couplecanvas.data.notifyDrawingUpdated
 import com.apppao.couplecanvas.model.Drawing
 import com.apppao.couplecanvas.model.Stroke
@@ -48,6 +49,20 @@ enum class WallpaperTarget(val key: String) {
     }
 }
 
+/** Identidad elegida en este teléfono: separa los mensajes de cada persona. */
+enum class AppProfile(val key: String, val label: String) {
+    Yo("yo", "Yo"),
+    Pao("pao", "Pao");
+
+    companion object {
+        /** Autor histórico de las 62 frases y de los mensajes del dueño. */
+        const val YO_AUTHOR_ID = "phone-1"
+
+        fun fromKey(key: String?): AppProfile? =
+            entries.firstOrNull { it.key == key }
+    }
+}
+
 class PaoViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = DrawingRepository(application)
@@ -61,6 +76,46 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         ?: UUID.randomUUID().toString().also {
             preferences.edit().putString("device_id", it).apply()
         }
+
+    /**
+     * Identidad de los mensajes. En el teléfono del dueño se detecta por el
+     * device_id histórico; Pao la elige una vez en la pantalla «Pareja».
+     */
+    var profile by mutableStateOf(
+        AppProfile.fromKey(preferences.getString("profile", null))
+            ?: if (deviceId == AppProfile.YO_AUTHOR_ID) AppProfile.Yo else null
+    )
+        private set
+
+    val authorId: String
+        get() = when (profile) {
+            AppProfile.Yo -> AppProfile.YO_AUTHOR_ID
+            AppProfile.Pao -> {
+                if (deviceId == AppProfile.YO_AUTHOR_ID) {
+                    paoAuthorId
+                } else {
+                    deviceId
+                }
+            }
+            null -> deviceId
+        }
+
+    /**
+     * Identificador de Pao cuando su teléfono trae el mismo device_id que el
+     * del dueño (por ejemplo, datos restaurados desde un respaldo).
+     */
+    private val paoAuthorId: String
+        get() {
+            preferences.getString("pao_author_id", null)?.let { return it }
+            return UUID.randomUUID().toString().also {
+                preferences.edit().putString("pao_author_id", it).apply()
+            }
+        }
+
+    fun selectProfile(selected: AppProfile) {
+        profile = selected
+        preferences.edit().putString("profile", selected.key).apply()
+    }
 
     private val initialDrawing = repository.load()
 
@@ -94,6 +149,9 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     var wallpaperTarget by mutableStateOf(
         WallpaperTarget.fromKey(preferences.getString("wallpaper_target", null))
     )
+        private set
+
+    var wallpaperCrop by mutableStateOf(WallpaperCrop.load(application))
         private set
 
     var keepAlive by mutableStateOf(preferences.getBoolean("keep_alive", false))
@@ -252,6 +310,8 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     fun render(drawing: Drawing, width: Int, height: Int) =
         repository.renderToBitmap(drawing, width, height)
 
+    fun renderContent(drawing: Drawing) = repository.renderContent(drawing)
+
     fun saveNow() {
         persist()
     }
@@ -295,12 +355,22 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun ensureMessageApi(): SupabaseApi? {
+        val code = roomCode?.takeIf { it.isNotBlank() } ?: return null
+        return messageApi ?: SupabaseApi(
+            BuildConfig.SUPABASE_URL,
+            BuildConfig.SUPABASE_KEY,
+            code
+        ).also { messageApi = it }
+    }
+
     fun loadMessages() {
-        val api = messageApi ?: return
+        val api = ensureMessageApi() ?: return
         viewModelScope.launch {
             runCatching { api.fetchMessages() }
                 .onSuccess { messages ->
                     applyMessages(messages)
+                    inferProfileFromMessages(messages)
                     messagesAvailable = true
                     maybeSeedDefaultMessages()
                 }
@@ -311,12 +381,26 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Si este teléfono ya escribió mensajes en la sala, es el de Pao (los del
+     * dueño usan el autor histórico phone-1). Así puede escribir sin elegir nada.
+     */
+    private fun inferProfileFromMessages(messages: List<TitleMessage>) {
+        if (profile != null) return
+        if (deviceId == AppProfile.YO_AUTHOR_ID) return
+        if (messages.any { it.author == deviceId }) {
+            profile = AppProfile.Pao
+            preferences.edit().putString("profile", AppProfile.Pao.key).apply()
+        }
+    }
+
     private fun applyMessages(messages: List<TitleMessage>) {
         titleMessages = messages
     }
 
     private fun maybeSeedDefaultMessages() {
         val room = roomCode?.takeIf { it.isNotBlank() } ?: return
+        if (authorId != AppProfile.YO_AUTHOR_ID) return
         val prefKey = "defaults_migrated_$room"
         if (preferences.getBoolean(prefKey, false)) return
 
@@ -325,7 +409,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        val api = messageApi ?: return
+        val api = ensureMessageApi() ?: return
         if (seedingDefaults) return
         seedingDefaults = true
 
@@ -334,7 +418,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
             val messages = DefaultTitleMessages.mapIndexed { index, text ->
                 TitleMessage(
                     id = "default-$room-${index.toString().padStart(2, '0')}",
-                    author = deviceId,
+                    author = authorId,
                     text = text,
                     createdAt = now + index,
                     updatedAt = now + index
@@ -355,14 +439,15 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun addTitleMessage(text: String, onResult: (Boolean) -> Unit) {
-        val api = messageApi ?: return onResult(false)
+        if (profile == null) return onResult(false)
+        val api = ensureMessageApi() ?: return onResult(false)
         val trimmed = text.trim().take(80)
         if (trimmed.isEmpty()) return onResult(false)
 
         val now = System.currentTimeMillis()
         val message = TitleMessage(
             id = UUID.randomUUID().toString(),
-            author = deviceId,
+            author = authorId,
             text = trimmed,
             createdAt = now,
             updatedAt = now
@@ -372,6 +457,8 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
             val ok = runCatching {
                 api.addMessage(message)
                 true
+            }.onFailure {
+                Log.w("PaoMessages", "No se pudo añadir el mensaje", it)
             }.getOrDefault(false)
 
             if (ok) {
@@ -387,7 +474,8 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         text: String,
         onResult: (Boolean) -> Unit
     ) {
-        val api = messageApi ?: return onResult(false)
+        if (message.author != authorId) return onResult(false)
+        val api = ensureMessageApi() ?: return onResult(false)
         val trimmed = text.trim().take(80)
         if (trimmed.isEmpty()) return onResult(false)
 
@@ -396,6 +484,9 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
             val ok = runCatching {
                 api.updateMessage(message, trimmed, now)
                 true
+            }.onFailure {
+                messagesAvailable = false
+                Log.w("PaoMessages", "No se pudo actualizar el mensaje", it)
             }.getOrDefault(false)
 
             if (ok) {
@@ -414,11 +505,16 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteTitleMessage(message: TitleMessage, onResult: (Boolean) -> Unit) {
-        val api = messageApi ?: return onResult(false)
+        if (message.author != authorId) return onResult(false)
+        val api = ensureMessageApi() ?: return onResult(false)
+
         viewModelScope.launch {
             val ok = runCatching {
-                api.deleteMessage(message.id)
+                api.deleteMessage(message)
                 true
+            }.onFailure {
+                messagesAvailable = false
+                Log.w("PaoMessages", "No se pudo eliminar el mensaje", it)
             }.getOrDefault(false)
 
             if (ok) {
@@ -432,6 +528,27 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         wallpaperTarget = target
         preferences.edit().putString("wallpaper_target", target.key).apply()
         applyWallpaper(target, onDone)
+    }
+
+    /** Guarda el recorte elegido y lo aplica como fondo. */
+    fun setAsWallpaper(
+        target: WallpaperTarget,
+        crop: WallpaperCrop,
+        onDone: (Boolean) -> Unit
+    ) {
+        val safe = crop.safe()
+        val app = getApplication<Application>()
+        wallpaperCrop = safe
+        WallpaperCrop.save(app, safe)
+        notifyDrawingUpdated(app)
+        setAsWallpaper(target, onDone)
+    }
+
+    fun clearWallpaperCrop() {
+        val app = getApplication<Application>()
+        wallpaperCrop = null
+        WallpaperCrop.clear(app)
+        notifyDrawingUpdated(app)
     }
 
     fun setAutoWallpaperEnabled(enabled: Boolean) {
@@ -453,8 +570,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
             val ok = withContext(Dispatchers.IO) {
                 runCatching {
                     val metrics = app.resources.displayMetrics
-                    val bitmap = repository.renderToBitmap(
-                        drawing,
+                    val bitmap = renderWallpaperBitmap(
                         metrics.widthPixels,
                         metrics.heightPixels
                     )
@@ -469,6 +585,18 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
                 }.getOrDefault(false)
             }
             onDone(ok)
+        }
+    }
+
+    private fun renderWallpaperBitmap(
+        width: Int,
+        height: Int
+    ): Bitmap {
+        val crop = wallpaperCrop
+        return if (crop != null) {
+            repository.renderCroppedToBitmap(drawing, width, height, crop)
+        } else {
+            repository.renderToBitmap(drawing, width, height)
         }
     }
 
@@ -488,8 +616,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
             delay(1_200)
             runCatching {
                 val metrics = app.resources.displayMetrics
-                val bitmap = repository.renderToBitmap(
-                    drawing,
+                val bitmap = renderWallpaperBitmap(
                     metrics.widthPixels,
                     metrics.heightPixels
                 )

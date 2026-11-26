@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.apppao.couplecanvas.AppProfile
 import com.apppao.couplecanvas.PaoViewModel
 import com.apppao.couplecanvas.model.TitleMessage
 
@@ -81,7 +82,11 @@ fun MessagesScreen(vm: PaoViewModel, onBack: () -> Unit) {
 
         Column(modifier = Modifier.padding(horizontal = 16.dp)) {
             Text(
-                text = "Los mensajes que escribas aparecen en el inicio de Pao. Los que escriba Pao aparecen en el tuyo.",
+                text = if (vm.profile == AppProfile.Pao) {
+                    "Los mensajes que escribas aparecen en el inicio de Yo. Los que escriba Yo aparecen en el tuyo."
+                } else {
+                    "Los mensajes que escribas aparecen en el inicio de Pao. Los que escriba Pao aparecen en el tuyo."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -95,6 +100,15 @@ fun MessagesScreen(vm: PaoViewModel, onBack: () -> Unit) {
                 )
             }
 
+            if (vm.profile == null) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Primero elige quién eres en la pantalla «Pareja» para separar tus mensajes.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+
             Spacer(Modifier.height(12.dp))
 
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -102,8 +116,17 @@ fun MessagesScreen(vm: PaoViewModel, onBack: () -> Unit) {
                     value = newText,
                     onValueChange = { newText = it.take(80) },
                     modifier = Modifier.weight(1f),
-                    placeholder = { Text("Nuevo mensaje para Pao") },
-                    singleLine = true
+                    placeholder = {
+                        Text(
+                            if (vm.profile == AppProfile.Pao) {
+                                "Nuevo mensaje para Yo"
+                            } else {
+                                "Nuevo mensaje para Pao"
+                            }
+                        )
+                    },
+                    singleLine = true,
+                    enabled = vm.profile != null && vm.roomCode != null
                 )
                 Spacer(Modifier.width(8.dp))
                 IconButton(
@@ -125,7 +148,9 @@ fun MessagesScreen(vm: PaoViewModel, onBack: () -> Unit) {
                             }
                         }
                     },
-                    enabled = newText.isNotBlank()
+                    enabled = newText.isNotBlank() &&
+                        vm.profile != null &&
+                        vm.roomCode != null
                 ) {
                     Icon(Icons.Default.Add, contentDescription = "Añadir mensaje")
                 }
@@ -161,7 +186,7 @@ fun MessagesScreen(vm: PaoViewModel, onBack: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(vm.titleMessages, key = { it.id }) { message ->
-                    val mine = message.author == vm.deviceId
+                    val mine = message.author == vm.authorId
                     Card(
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(
@@ -181,7 +206,13 @@ fun MessagesScreen(vm: PaoViewModel, onBack: () -> Unit) {
                                 )
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    text = if (mine) "Tú" else "Pao",
+                                    text = if (mine) {
+                                        "Tú"
+                                    } else if (vm.profile == AppProfile.Pao) {
+                                        "Yo"
+                                    } else {
+                                        "Pao"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )

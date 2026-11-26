@@ -76,7 +76,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke as StrokeStyle
 import androidx.compose.ui.graphics.toArgb
@@ -93,6 +92,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.apppao.couplecanvas.PaoViewModel
 import com.apppao.couplecanvas.data.PhotoLoader
+import com.apppao.couplecanvas.data.RenderedContent
 import com.apppao.couplecanvas.model.DrawPoint
 import com.apppao.couplecanvas.model.Stroke as DrawStroke
 import com.apppao.couplecanvas.sync.SyncStatus
@@ -128,7 +128,7 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
     var opacity by remember { mutableFloatStateOf(1f) }
     var tool by remember { mutableStateOf(DrawTool.Brush) }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
-    var committed by remember { mutableStateOf<ImageBitmap?>(null) }
+    var renderedContent by remember { mutableStateOf<RenderedContent?>(null) }
     val currentPoints = remember { mutableStateListOf<Offset>() }
     var dragStart by remember { mutableStateOf<Offset?>(null) }
     var showColorPicker by remember { mutableStateOf(false) }
@@ -182,13 +182,11 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
         )
     }
 
-    LaunchedEffect(drawing, canvasSize) {
-        if (canvasSize.width > 8 && canvasSize.height > 8) {
-            val bitmap = withContext(Dispatchers.Default) {
-                vm.render(drawing, canvasSize.width, canvasSize.height)
-            }
-            committed = bitmap.asImageBitmap()
+    LaunchedEffect(drawing) {
+        val rendered = withContext(Dispatchers.Default) {
+            vm.renderContent(drawing)
         }
+        renderedContent = rendered
     }
 
     val saveResult: (Boolean) -> Unit = { ok ->
@@ -312,12 +310,16 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
     }
 
     val sampleColor: (Offset) -> Unit = { offset ->
-        val bitmap = committed?.asAndroidBitmap()
-        if (bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
-            val boardPoint = toBoard(offset)
-            val x = boardPoint.x.toInt().coerceIn(0, bitmap.width - 1)
-            val y = boardPoint.y.toInt().coerceIn(0, bitmap.height - 1)
-            val pixel = bitmap.getPixel(x, y)
+        val rendered = renderedContent
+        if (rendered != null && rendered.bitmap.width > 0 && rendered.bitmap.height > 0) {
+            val source = toSource(offset)
+            val x = ((source.x - rendered.sourceLeft) * rendered.scale)
+                .toInt()
+                .coerceIn(0, rendered.bitmap.width - 1)
+            val y = ((source.y - rendered.sourceTop) * rendered.scale)
+                .toInt()
+                .coerceIn(0, rendered.bitmap.height - 1)
+            val pixel = rendered.bitmap.getPixel(x, y)
             color = Color(pixel)
             vm.rememberColor(pixel.toLong() and 0xFFFFFFFFL)
             tool = DrawTool.Brush
@@ -521,16 +523,24 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                         filterQuality = FilterQuality.High
                     )
                 } else {
-                    committed?.let { image ->
+                    renderedContent?.let { rendered ->
+                        val image = rendered.bitmap.asImageBitmap()
+                        val bitmapScale = fitScale / rendered.scale
+                        val baseLeft = fitOffsetX + rendered.sourceLeft * fitScale
+                        val baseTop = fitOffsetY + rendered.sourceTop * fitScale
                         drawImage(
                             image = image,
                             dstOffset = IntOffset(
-                                viewOffset.x.roundToInt(),
-                                viewOffset.y.roundToInt()
+                                (viewOffset.x + baseLeft * viewScale).roundToInt(),
+                                (viewOffset.y + baseTop * viewScale).roundToInt()
                             ),
                             dstSize = IntSize(
-                                (size.width * viewScale).roundToInt(),
-                                (size.height * viewScale).roundToInt()
+                                (image.width * bitmapScale * viewScale)
+                                    .roundToInt()
+                                    .coerceAtLeast(1),
+                                (image.height * bitmapScale * viewScale)
+                                    .roundToInt()
+                                    .coerceAtLeast(1)
                             ),
                             filterQuality = FilterQuality.High
                         )
@@ -623,7 +633,7 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
             }
             if (!isPlacingPhoto && tool == DrawTool.Move) {
                 Text(
-                    text = "Arrastra para mover · Pellizca para zoom",
+                    text = "Arrastra para explorar todo el dibujo · Pellizca para zoom",
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 12.dp)

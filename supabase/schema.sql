@@ -126,9 +126,14 @@ as $$
     on conflict (id) do nothing;
 $$;
 
+-- Firmas antiguas sin autor (se eliminan para que no queden expuestas)
+drop function if exists public.pao_update_message(text, text, text, bigint);
+drop function if exists public.pao_delete_message(text, text);
+
 create or replace function public.pao_update_message(
     p_room text,
     p_id text,
+    p_author text,
     p_text text,
     p_updated_at bigint
 )
@@ -139,25 +144,32 @@ set search_path = public
 as $$
     update public.pao_messages
     set text = p_text, updated_at = p_updated_at
-    where room = p_room and id = p_id;
+    where room = p_room and id = p_id and author = p_author;
 $$;
 
-create or replace function public.pao_delete_message(p_room text, p_id text)
+create or replace function public.pao_delete_message(
+    p_room text,
+    p_id text,
+    p_author text
+)
 returns void
 language sql
 security definer
 set search_path = public
 as $$
     delete from public.pao_messages
-    where room = p_room and id = p_id;
+    where room = p_room and id = p_id and author = p_author;
 $$;
 
 revoke all on function public.pao_get_messages(text) from public;
 revoke all on function public.pao_add_message(text, text, text, text, bigint, bigint) from public;
-revoke all on function public.pao_update_message(text, text, text, bigint) from public;
-revoke all on function public.pao_delete_message(text, text) from public;
+revoke all on function public.pao_update_message(text, text, text, text, bigint) from public;
+revoke all on function public.pao_delete_message(text, text, text) from public;
 
 grant execute on function public.pao_get_messages(text) to anon, authenticated;
 grant execute on function public.pao_add_message(text, text, text, text, bigint, bigint) to anon, authenticated;
-grant execute on function public.pao_update_message(text, text, text, bigint) to anon, authenticated;
-grant execute on function public.pao_delete_message(text, text) to anon, authenticated;
+grant execute on function public.pao_update_message(text, text, text, text, bigint) to anon, authenticated;
+grant execute on function public.pao_delete_message(text, text, text) to anon, authenticated;
+
+-- Hace que PostgREST vea de inmediato las firmas nuevas.
+notify pgrst, 'reload schema';

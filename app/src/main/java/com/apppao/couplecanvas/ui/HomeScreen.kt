@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.History
@@ -83,14 +84,18 @@ fun HomeScreen(
     onDraw: () -> Unit,
     onPair: () -> Unit,
     onHistory: () -> Unit,
-    onMessages: () -> Unit
+    onMessages: () -> Unit,
+    onCropWallpaper: () -> Unit
 ) {
     val context = LocalContext.current
     var preview by remember { mutableStateOf<ImageBitmap?>(null) }
     var showWallpaperDialog by remember { mutableStateOf(false) }
 
-    val phrases = remember(vm.titleMessages) {
-        vm.titleMessages.map { it.text }.distinct()
+    val phrases = remember(vm.titleMessages, vm.authorId) {
+        vm.titleMessages
+            .filter { it.author != vm.authorId }
+            .map { it.text }
+            .distinct()
     }
     var titleIndex by remember { mutableIntStateOf(0) }
 
@@ -331,6 +336,19 @@ fun HomeScreen(
                         title = "Ambas",
                         subtitle = "Inicio y bloqueo",
                         onClick = { applyWallpaper(WallpaperTarget.Both) }
+                    )
+                    WallpaperOption(
+                        icon = Icons.Default.Crop,
+                        title = "Recortar zona del dibujo",
+                        subtitle = if (vm.wallpaperCrop != null) {
+                            "Recorte activo · toca para ajustarlo"
+                        } else {
+                            "Elige qué parte se ve, sin barras"
+                        },
+                        onClick = {
+                            showWallpaperDialog = false
+                            onCropWallpaper()
+                        }
                     )
                     WallpaperOption(
                         icon = Icons.Default.Wallpaper,

@@ -46,12 +46,14 @@ fun PaoApp(vm: PaoViewModel = viewModel()) {
         "pair" -> PairScreen(vm = vm, onBack = { screen = "home" })
         "history" -> HistoryScreen(onBack = { screen = "home" })
         "messages" -> MessagesScreen(vm = vm, onBack = { screen = "home" })
+        "wallpaper_crop" -> WallpaperCropScreen(vm = vm, onBack = { screen = "home" })
         else -> HomeScreen(
             vm = vm,
             onDraw = { screen = "canvas" },
             onPair = { screen = "pair" },
             onHistory = { screen = "history" },
-            onMessages = { screen = "messages" }
+            onMessages = { screen = "messages" },
+            onCropWallpaper = { screen = "wallpaper_crop" }
         )
     }
 }

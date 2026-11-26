@@ -2,10 +2,10 @@
 
 App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo en tiempo real con tu pareja.
 
-## Estado actual (v0.9.0)
+## Estado actual (v0.11.0)
 
 - **Nombre SunnyDay** e **icono del sol** (Icon.png adaptativo).
-- **Título con 62 frases** sacadas de la conversación: rota sola cada 25 s y cambia al tocarlo.
+- **Título con mensajes de la pareja**: rota sola cada 25 s y cambia al tocarlo. En tu inicio solo aparecen los mensajes de la otra persona; los tuyos se gestionan en «Mensajes».
 - **Interfaz de dibujo compacta**: barra superior fina + dos filas de herramientas con iconos (sin panel apilado).
 - Herramientas: **pincel, línea, rectángulo, círculo, bote, pipeta y borrador**.
 - **Selector de color completo**: cuadrado saturación/brillo, barra de tono, paleta, colores recientes y hex.
@@ -15,8 +15,10 @@ App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo
 - **Reinicio diario:** al cambiar el día se archiva el dibujo anterior y el lienzo empieza limpio.
 - **Historial de dibujos:** cuadrícula por día con visor y opción de guardar en galería.
 - **Conexión en segundo plano:** interruptor en «Pareja» con notificación fija; acceso directo a la optimización de batería.
-- **Tablero consistente:** proporción fija 3:4 en todos los dispositivos, con herramienta **Mover** (arrastrar y pellizcar para zoom 1×–5×).
-- **Mensajes de título compartidos:** cada uno escribe, edita y borra sus mensajes; los del otro aparecen en tu inicio (y viceversa).
+- **Tablero consistente:** proporción fija 3:4 en todos los dispositivos.
+- **Mover todo el contenido:** arrastra para explorar también los trazos que quedaron fuera del tablero y pellizca para zoom 1×–5×. Toca «Mover» otra vez para centrar.
+- **Recorte para el fondo:** elige con arrastre/zoom la zona exacta que se verá como fondo, sin barras negras; se aplica a inicio, bloqueo o ambos.
+- **Identidad por teléfono:** en «Pareja» se elige **Yo** o **Pao**. Cada uno edita y borra solo sus mensajes; el servidor también lo comprueba.
 - **Grosor ajustable** con deslizador (2–40 dp).
 - **Deshacer y rehacer**.
 - **Guardar el dibujo actual en la galería** (Pictures/SunnyDay).
@@ -24,7 +26,7 @@ App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo
 - **Sincronización en tiempo real** por salas (Supabase Realtime Broadcast).
 - **Historial en la nube** de los trazos por sala (Supabase REST + Postgres).
 - **Fondo de pantalla con destino**: inicio, bloqueo o ambas.
-- **Fondo automático** (~1 s tras cada cambio) o **fondo animado en tiempo real** que ajusta el dibujo completo a la pantalla.
+- **Fondo automático** (~1 s tras cada cambio) o **fondo animado en tiempo real** que respeta el recorte elegido.
 - Widget de inicio con el último dibujo (se refresca al guardar y cada ~15 min).
 
 ## Configuración de Supabase (una sola vez)
@@ -35,7 +37,19 @@ App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo
 
 El esquema crea la tabla `pao_strokes` con RLS activado y sin políticas directas: el cliente solo accede mediante las funciones `pao_get_strokes`, `pao_add_stroke`, `pao_delete_stroke` y `pao_clear_room`.
 
-También crea `pao_messages` para los mensajes de título compartidos. Si ya ejecutaste una versión anterior del esquema, vuelve a ejecutar el archivo completo: es idempotente y añade lo que falta.
+También crea `pao_messages` para los mensajes de título compartidos. Las funciones de editar y borrar exigen `p_author`, así que la base solo modifica el mensaje del autor que lo pide. Si ya ejecutaste una versión anterior del esquema, vuelve a ejecutar el archivo completo: es idempotente, elimina las firmas antiguas y termina con `notify pgrst, 'reload schema'` para que el cambio surta efecto de inmediato.
+
+## Mensajes e identidad
+
+1. En **Pareja → ¿Quién eres?** cada teléfono elige **Yo** (el dueño) o **Pao**.
+2. En **Mensajes**, cada uno escribe los suyos; solo puede editar o borrar los propios.
+3. El inicio muestra únicamente los mensajes de la otra persona. Si aún no hay ninguno, aparece «Te amuu <3».
+4. El teléfono del dueño se reconoce solo; el de Pao también en cuanto tenga algún mensaje suyo en la sala. Si no, basta con elegir **Pao** una vez.
+
+## Mover y recortar
+
+- **Mover** no mueve una foto plana: renderiza todo el contenido del dibujo, incluidos los trazos que quedaron fuera del tablero 3:4. Arrastra para descubrirlos y pellizca para acercarte.
+- **Fondo → Recortar zona del dibujo** abre una vista con la proporción exacta de la pantalla. Arrastra y pellizca hasta encuadrar lo que quieres y elige inicio, bloqueo o ambos. El recorte se guarda y lo respetan el fondo automático y el animado.
 
 ## Cómo usar la sincronización
 
@@ -74,9 +88,10 @@ O copia el APK al teléfono, ábrelo y permite «instalar apps desconocidas».
 
 ## Probar el fondo
 
-- **Estático:** abre Pao → botón «Fondo» → elige *Inicio*, *Bloqueo* o *Ambas*.
-- **Widget:** mantén pulsado el inicio → Widgets → Pao.
-- **Animado:** Ajustes → Fondo de pantalla → Fondos animados → Pao.
+- **Estático:** abre SunnyDay → botón «Fondo» → elige *Inicio*, *Bloqueo* o *Ambas*.
+- **Recortado:** «Fondo» → *Recortar zona del dibujo*, ajusta y elige destino.
+- **Widget:** mantén pulsado el inicio → Widgets → SunnyDay.
+- **Animado:** Ajustes → Fondo de pantalla → Fondos animados → SunnyDay.
 
 ## Guardar en la galería
 
@@ -89,8 +104,11 @@ app/src/main/java/com/apppao/couplecanvas/
 ├── MainActivity.kt
 ├── PaoApplication.kt          # refresco periódico del widget
 ├── PaoViewModel.kt            # estado, guardado, sync y fondo
-├── data/DrawingRepository.kt  # JSON + render PNG
+├── data/DrawingRepository.kt  # JSON + render PNG y contenido completo
+├── data/WallpaperCrop.kt      # recorte de fondo persistente
+├── data/DefaultTitleMessages.kt # 62 frases iniciales (migración)
 ├── model/Drawing.kt           # trazos serializables
+├── model/TitleMessage.kt      # mensajes del título
 ├── sync/
 │   ├── SyncManager.kt         # orquesta Realtime + REST
 │   ├── SupabaseRealtime.kt    # WebSocket (protocolo Phoenix)

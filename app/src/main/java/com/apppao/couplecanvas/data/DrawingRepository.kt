@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.util.Base64
 import com.apppao.couplecanvas.model.Drawing
@@ -15,8 +16,19 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.UUID
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
+
+/** Resultado de renderizar todo el contenido, incluido lo que queda fuera del tablero. */
+data class RenderedContent(
+    val bitmap: Bitmap,
+    val sourceLeft: Float,
+    val sourceTop: Float,
+    /** Píxeles de bitmap por unidad de coordenada del dibujo. */
+    val scale: Float
+)
 
 const val DRAWING_JSON_FILE = "drawing.json"
 const val DRAWING_PNG_FILE = "latest_drawing.png"
@@ -130,6 +142,185 @@ class DrawingRepository(private val context: Context) {
 
         canvas.restore()
         return bitmap
+    }
+
+    /**
+     * Renderiza el tablero completo y devuelve solo la zona elegida, con la
+     * proporción exacta de la pantalla (sin barras).
+     */
+    fun renderCroppedToBitmap(
+        drawing: Drawing,
+        width: Int,
+        height: Int,
+        crop: WallpaperCrop
+    ): Bitmap {
+        val safeWidth = width.coerceAtLeast(1)
+        val safeHeight = height.coerceAtLeast(1)
+        val fullWidth = (safeHeight * 3f / 4f).roundToInt().coerceAtLeast(1)
+        val full = renderToBitmap(drawing, fullWidth, safeHeight)
+
+        val source = WallpaperCrop.sourceRect(
+            fullWidth,
+            safeHeight,
+            safeWidth,
+            safeHeight,
+            crop
+        )
+        val output = Bitmap.createBitmap(safeWidth, safeHeight, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(output)
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+        canvas.drawBitmap(
+            full,
+            Rect(
+                source.left.roundToInt().coerceIn(0, fullWidth - 1),
+                source.top.roundToInt().coerceIn(0, safeHeight - 1),
+                source.right.roundToInt().coerceIn(1, fullWidth),
+                source.bottom.roundToInt().coerceIn(1, safeHeight)
+            ),
+            Rect(0, 0, safeWidth, safeHeight),
+            paint
+        )
+        full.recycle()
+        return output
+    }
+
+    /**
+     * Renderiza todo el contenido del dibujo, incluidos los trazos que quedaron
+     * fuera del tablero (por ejemplo, al dibujar con Mover/zoom). El tablero es
+     * una ventana sobre este bitmap; al arrastrar se descubre lo que hay fuera.
+     */
+    fun renderContent(drawing: Drawing, maxDimension: Int = 4096): RenderedContent {
+        val sourceWidth = if (drawing.canvasWidth > 0) drawing.canvasWidth else 1080
+        val sourceHeight = if (drawing.canvasHeight > 0) drawing.canvasHeight else 1440
+        val bounds = contentBounds(drawing, sourceWidth, sourceHeight)
+        val boundsWidth = bounds.width().coerceAtLeast(1f)
+        val boundsHeight = bounds.height().coerceAtLeast(1f)
+        val scale = min(1f, maxDimension / max(boundsWidth, boundsHeight))
+        val bitmapWidth = ceil(boundsWidth * scale).toInt().coerceAtLeast(1)
+        val bitmapHeight = ceil(boundsHeight * scale).toInt().coerceAtLeast(1)
+
+        val bitmap = Bitmap.createBitmap(bitmapWidth, bitmapHeight, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val backgroundColor = backgroundColorOf(drawing)
+        canvas.drawColor(backgroundColor)
+
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        canvas.save()
+        canvas.scale(scale, scale)
+        canvas.translate(-bounds.left, -bounds.top)
+
+        drawing.strokes.lastOrNull { it.tool == "background" }?.let { background ->
+            drawBackground(canvas, background, sourceWidth, sourceHeight)
+        }
+
+        drawing.strokes
+            .filter {
+                it.tool != "background" &&
+                    it.tool != "background_color" &&
+                    it.tool != "day_marker"
+            }
+            .forEach { stroke ->
+                if (stroke.tool == "fill") {
+                    val point = stroke.points.firstOrNull()
+                    if (point != null) {
+                        floodFill(
+                            bitmap,
+                            ((point.x - bounds.left) * scale).roundToInt(),
+                            ((point.y - bounds.top) * scale).roundToInt(),
+                            stroke.colorArgb.toInt(),
+                            16
+                        )
+                    }
+                } else {
+                    drawStroke(canvas, paint, stroke, backgroundColor)
+                }
+            }
+
+        canvas.restore()
+        return RenderedContent(
+            bitmap = bitmap,
+            sourceLeft = bounds.left,
+            sourceTop = bounds.top,
+            scale = scale
+        )
+    }
+
+    private fun contentBounds(
+        drawing: Drawing,
+        sourceWidth: Int,
+        sourceHeight: Int
+    ): RectF {
+        var left = 0f
+        var top = 0f
+        var right = sourceWidth.toFloat()
+        var bottom = sourceHeight.toFloat()
+
+        drawing.strokes.forEach { stroke ->
+            when (stroke.tool) {
+                "background" -> {
+                    val imageBounds = backgroundBounds(stroke, sourceWidth, sourceHeight)
+                    if (imageBounds != null) {
+                        left = min(left, imageBounds.left)
+                        top = min(top, imageBounds.top)
+                        right = max(right, imageBounds.right)
+                        bottom = max(bottom, imageBounds.bottom)
+                    }
+                }
+
+                "background_color", "day_marker" -> Unit
+
+                else -> {
+                    val margin = when {
+                        stroke.tool == "fill" -> 0f
+                        stroke.eraser -> stroke.width * 1.5f
+                        else -> stroke.width / 2f
+                    }
+                    stroke.points.forEach { point ->
+                        left = min(left, point.x - margin)
+                        top = min(top, point.y - margin)
+                        right = max(right, point.x + margin)
+                        bottom = max(bottom, point.y + margin)
+                    }
+                }
+            }
+        }
+
+        // Límite de seguridad: un trazo perdidísimo no debe generar un bitmap enorme.
+        left = max(left, -sourceWidth * 2f)
+        top = max(top, -sourceHeight * 2f)
+        right = min(right, sourceWidth * 3f)
+        bottom = min(bottom, sourceHeight * 3f)
+
+        return RectF(left, top, right, bottom)
+    }
+
+    private fun backgroundBounds(
+        stroke: Stroke,
+        width: Int,
+        height: Int
+    ): RectF? {
+        val base64 = stroke.imageBase64 ?: return null
+        val bytes = runCatching { Base64.decode(base64, Base64.DEFAULT) }.getOrNull() ?: return null
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) }
+        if (options.outWidth <= 0 || options.outHeight <= 0) return null
+
+        val fitScale = minOf(
+            width.toFloat() / options.outWidth,
+            height.toFloat() / options.outHeight
+        )
+        val imageScale = if (stroke.imageScale > 0f) stroke.imageScale else 1f
+        val scale = fitScale * imageScale
+        val destinationWidth = options.outWidth * scale
+        val destinationHeight = options.outHeight * scale
+        val left = (width - destinationWidth) / 2f + stroke.imageOffsetX
+        val top = (height - destinationHeight) / 2f + stroke.imageOffsetY
+        return RectF(left, top, left + destinationWidth, top + destinationHeight)
     }
 
     private fun drawBackground(canvas: Canvas, stroke: Stroke, width: Int, height: Int) {

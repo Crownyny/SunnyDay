@@ -8,11 +8,13 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.service.wallpaper.WallpaperService
 import android.view.SurfaceHolder
 import androidx.core.content.ContextCompat
 import com.apppao.couplecanvas.data.ACTION_DRAWING_UPDATED
+import com.apppao.couplecanvas.data.WallpaperCrop
 import com.apppao.couplecanvas.data.latestDrawingBitmap
 import kotlin.math.min
 
@@ -82,6 +84,34 @@ class PaoWallpaperService : WallpaperService() {
                 surfaceCanvas.drawColor(Color.WHITE)
 
                 val drawing = bitmap ?: return
+                val crop = WallpaperCrop.load(this@PaoWallpaperService)
+                if (crop != null) {
+                    val source = WallpaperCrop.sourceRect(
+                        drawing.width,
+                        drawing.height,
+                        surfaceCanvas.width,
+                        surfaceCanvas.height,
+                        crop
+                    )
+                    surfaceCanvas.drawBitmap(
+                        drawing,
+                        Rect(
+                            source.left.toInt(),
+                            source.top.toInt(),
+                            source.right.toInt(),
+                            source.bottom.toInt()
+                        ),
+                        RectF(
+                            0f,
+                            0f,
+                            surfaceCanvas.width.toFloat(),
+                            surfaceCanvas.height.toFloat()
+                        ),
+                        paint
+                    )
+                    return
+                }
+
                 val scale = min(
                     surfaceCanvas.width.toFloat() / drawing.width,
                     surfaceCanvas.height.toFloat() / drawing.height

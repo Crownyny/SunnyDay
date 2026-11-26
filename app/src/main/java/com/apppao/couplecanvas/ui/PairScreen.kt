@@ -52,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.apppao.couplecanvas.AppProfile
 import com.apppao.couplecanvas.PaoViewModel
 import com.apppao.couplecanvas.sync.SyncStatus
 
@@ -152,6 +153,50 @@ fun PairScreen(vm: PaoViewModel, onBack: () -> Unit) {
             Spacer(Modifier.height(16.dp))
             Text(text = it, color = MaterialTheme.colorScheme.primary)
         }
+
+        Spacer(Modifier.height(24.dp))
+
+        Text(
+            text = "¿Quién eres?",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "Elige el nombre de este teléfono. Los mensajes se separan por persona: los tuyos aparecen en el inicio del otro y solo tú puedes editarlos.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(modifier = Modifier.fillMaxWidth()) {
+            AppProfile.entries.forEach { option ->
+                if (vm.profile == option) {
+                    Button(
+                        onClick = { vm.selectProfile(option) },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Text(option.label)
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = { vm.selectProfile(option) },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Text(option.label)
+                    }
+                }
+                if (option != AppProfile.entries.last()) {
+                    Spacer(Modifier.width(10.dp))
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "En este teléfono: ${vm.profile?.label ?: "sin elegir"}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary
+        )
 
         if (!vm.persistenceAvailable) {
             Spacer(Modifier.height(16.dp))

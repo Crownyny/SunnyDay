@@ -124,18 +124,20 @@ class SupabaseApi(
             buildJsonObject {
                 put("p_room", room)
                 put("p_id", message.id)
+                put("p_author", message.author)
                 put("p_text", text)
                 put("p_updated_at", updatedAt)
             }
         )
     }
 
-    suspend fun deleteMessage(messageId: String) {
+    suspend fun deleteMessage(message: TitleMessage) {
         postRpc(
             "pao_delete_message",
             buildJsonObject {
                 put("p_room", room)
-                put("p_id", messageId)
+                put("p_id", message.id)
+                put("p_author", message.author)
             }
         )
     }
