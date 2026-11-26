@@ -79,6 +79,9 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     var canRedo by mutableStateOf(false)
         private set
 
+    var recentColors by mutableStateOf(loadRecentColors())
+        private set
+
     var autoWallpaper by mutableStateOf(preferences.getBoolean("auto_wallpaper", false))
         private set
 
@@ -353,6 +356,37 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         drawing = drawing.copy(strokes = drawing.strokes.filterNot { it.tool == "background" })
         persist()
         backgrounds.forEach { syncManager.sendUndo(it.id) }
+    }
+
+    fun rememberColor(argb: Long) {
+        val normalized = argb and 0xFFFFFFFFL
+        val updated = (listOf(normalized) + recentColors.filter { it != normalized }).take(5)
+        recentColors = updated
+        preferences.edit().putString("recent_colors", updated.joinToString(",")).apply()
+    }
+
+    private fun loadRecentColors(): List<Long> =
+        preferences.getString("recent_colors", null)
+            ?.split(",")
+            ?.mapNotNull { it.toLongOrNull() }
+            ?: emptyList()
+
+    fun setBackgroundColor(argb: Long) {
+        val normalized = argb and 0xFFFFFFFFL
+        val stroke = Stroke(
+            id = UUID.randomUUID().toString(),
+            sender = deviceId,
+            createdAt = System.currentTimeMillis(),
+            tool = "background_color",
+            colorArgb = normalized
+        )
+        val previous = drawing.strokes.filter { it.tool == "background_color" }
+        drawing = drawing.copy(
+            strokes = drawing.strokes.filterNot { it.tool == "background_color" } + stroke
+        )
+        previous.forEach { syncManager.sendUndo(it.id) }
+        persist()
+        syncManager.sendStroke(stroke)
     }
 
     private fun loadScaledBitmap(app: Application, uri: Uri): Bitmap? {

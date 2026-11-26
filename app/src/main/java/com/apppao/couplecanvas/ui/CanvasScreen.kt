@@ -33,20 +33,22 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Save
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.filled.AutoFixOff
+import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.Colorize
+import androidx.compose.material.icons.filled.CropSquare
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.FormatColorFill
+import androidx.compose.material.icons.filled.LineWeight
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Opacity
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -60,15 +62,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke as StrokeStyle
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -76,6 +79,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.apppao.couplecanvas.PaoViewModel
 import com.apppao.couplecanvas.model.DrawPoint
@@ -85,29 +89,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.min
+import kotlin.math.roundToInt
 
-private val Palette = listOf(
-    Color(0xFF111111),
-    Color(0xFF5B5B5B),
-    Color(0xFFE85D8B),
-    Color(0xFFD81B60),
-    Color(0xFF8B7BD8),
-    Color(0xFF4C9AFF),
-    Color(0xFF26C6DA),
-    Color(0xFF26A69A),
-    Color(0xFF37B26C),
-    Color(0xFF9CCC65),
-    Color(0xFFFFB020),
-    Color(0xFFE53935)
-)
-
-private enum class DrawTool(val key: String, val label: String) {
-    Brush("brush", "Pincel"),
-    Line("line", "Línea"),
-    Rectangle("rect", "Rectángulo"),
-    Ellipse("ellipse", "Círculo"),
-    Fill("fill", "Bote"),
-    Eraser("eraser", "Borrador")
+private enum class DrawTool(
+    val key: String,
+    val label: String,
+    val icon: ImageVector
+) {
+    Brush("brush", "Pincel", Icons.Default.Brush),
+    Line("line", "Línea", Icons.Default.ShowChart),
+    Rectangle("rect", "Rect", Icons.Default.CropSquare),
+    Ellipse("ellipse", "Círculo", Icons.Default.RadioButtonUnchecked),
+    Fill("fill", "Bote", Icons.Default.FormatColorFill),
+    Eyedropper("eyedropper", "Pipeta", Icons.Default.Colorize),
+    Eraser("eraser", "Borrar", Icons.Default.AutoFixOff)
 }
 
 @Composable
@@ -115,18 +110,24 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
     val context = LocalContext.current
     val density = LocalDensity.current.density
 
-    var color by remember { mutableStateOf(Palette.first()) }
+    var color by remember { mutableStateOf(AppPalette.first()) }
     var brushWidth by remember { mutableFloatStateOf(8f) }
+    var opacity by remember { mutableFloatStateOf(1f) }
     var tool by remember { mutableStateOf(DrawTool.Brush) }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var committed by remember { mutableStateOf<ImageBitmap?>(null) }
     val currentPoints = remember { mutableStateListOf<Offset>() }
     var dragStart by remember { mutableStateOf<Offset?>(null) }
-    var toolsExpanded by remember { mutableStateOf(true) }
     var showColorPicker by remember { mutableStateOf(false) }
+    var showMore by remember { mutableStateOf(false) }
 
     val drawing = vm.drawing
-    val hasBackground = drawing.strokes.any { it.tool == "background" }
+    val backgroundColor = drawing.strokes
+        .lastOrNull { it.tool == "background_color" }
+        ?.colorArgb
+        ?.let { Color(it.toInt()) }
+        ?: Color.White
+    val hasPhoto = drawing.strokes.any { it.tool == "background" }
 
     LaunchedEffect(drawing, canvasSize) {
         if (canvasSize.width > 8 && canvasSize.height > 8) {
@@ -187,6 +188,33 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
         }
     }
 
+    val commitColor = color.copy(alpha = opacity).toArgb().toLong() and 0xFFFFFFFFL
+
+    val commitFill: (Offset) -> Unit = { offset ->
+        vm.commitStroke(
+            DrawStroke(
+                points = listOf(DrawPoint(offset.x, offset.y)),
+                colorArgb = commitColor,
+                width = 0f,
+                tool = "fill"
+            ),
+            canvasSize.width,
+            canvasSize.height
+        )
+    }
+
+    val sampleColor: (Offset) -> Unit = { offset ->
+        val bitmap = committed?.asAndroidBitmap()
+        if (bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
+            val x = offset.x.toInt().coerceIn(0, bitmap.width - 1)
+            val y = offset.y.toInt().coerceIn(0, bitmap.height - 1)
+            val pixel = bitmap.getPixel(x, y)
+            color = Color(pixel)
+            vm.rememberColor(pixel.toLong() and 0xFFFFFFFFL)
+            tool = DrawTool.Brush
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -229,7 +257,7 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                 Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Rehacer")
             }
             IconButton(onClick = { vm.clear() }) {
-                Icon(Icons.Default.Delete, contentDescription = "Limpiar")
+                Icon(Icons.Default.DeleteSweep, contentDescription = "Limpiar")
             }
         }
 
@@ -237,27 +265,21 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp)
+                .padding(horizontal = 10.dp)
                 .clip(RoundedCornerShape(20.dp))
-                .background(Color.White)
+                .background(backgroundColor)
                 .onSizeChanged { canvasSize = it }
-                .pointerInput(color, brushWidth, tool) {
-                    if (tool == DrawTool.Fill) {
-                        detectTapGestures { offset ->
-                            vm.commitStroke(
-                                DrawStroke(
-                                    points = listOf(DrawPoint(offset.x, offset.y)),
-                                    colorArgb = color.toArgb().toLong() and 0xFFFFFFFFL,
-                                    width = 0f,
-                                    eraser = false,
-                                    tool = "fill"
-                                ),
-                                canvasSize.width,
-                                canvasSize.height
-                            )
+                .pointerInput(tool, color, brushWidth, opacity) {
+                    when (tool) {
+                        DrawTool.Fill -> detectTapGestures { offset ->
+                            commitFill(offset)
                         }
-                    } else {
-                        detectDragGestures(
+
+                        DrawTool.Eyedropper -> detectTapGestures { offset ->
+                            sampleColor(offset)
+                        }
+
+                        else -> detectDragGestures(
                             onDragStart = { offset ->
                                 currentPoints.clear()
                                 currentPoints.add(offset)
@@ -295,7 +317,7 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                                     vm.commitStroke(
                                         DrawStroke(
                                             points = documentPoints,
-                                            colorArgb = color.toArgb().toLong() and 0xFFFFFFFFL,
+                                            colorArgb = commitColor,
                                             width = brushWidth * density,
                                             eraser = tool == DrawTool.Eraser,
                                             tool = tool.key
@@ -316,12 +338,17 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                 }
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                drawRect(Color.White)
+                drawRect(backgroundColor)
                 committed?.let { image -> drawImage(image) }
 
                 if (currentPoints.isNotEmpty()) {
-                    val previewColor = if (tool == DrawTool.Eraser) Color.White else color
-                    val widthPx = (if (tool == DrawTool.Eraser) brushWidth * 3f else brushWidth) * density
+                    val previewColor = if (tool == DrawTool.Eraser) {
+                        backgroundColor
+                    } else {
+                        color.copy(alpha = opacity)
+                    }
+                    val widthPx =
+                        (if (tool == DrawTool.Eraser) brushWidth * 3f else brushWidth) * density
 
                     when (tool) {
                         DrawTool.Line -> {
@@ -387,261 +414,166 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 10.dp)
+                .padding(top = 8.dp)
                 .background(
                     color = MaterialTheme.colorScheme.surface,
                     shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
                 )
-                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable { toolsExpanded = !toolsExpanded }
-                    .padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(
-                    text = "Herramientas",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = if (tool == DrawTool.Fill) {
-                        tool.label
-                    } else {
-                        "${tool.label} · ${brushWidth.toInt()} dp"
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Icon(
-                    imageVector = if (toolsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = if (toolsExpanded) "Contraer" else "Expandir"
-                )
+                DrawTool.entries.forEach { candidate ->
+                    ToolButton(
+                        tool = candidate,
+                        selected = tool == candidate,
+                        onClick = { tool = candidate }
+                    )
+                }
             }
 
-            if (toolsExpanded) {
-                Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
 
-                Row(
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ColorSwatch(color = color, onClick = { showColorPicker = true })
+                Spacer(Modifier.width(8.dp))
+                Icon(
+                    imageVector = Icons.Default.LineWeight,
+                    contentDescription = "Grosor",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+                Slider(
+                    value = brushWidth,
+                    onValueChange = { brushWidth = it },
+                    valueRange = 2f..40f,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    DrawTool.entries.forEach { candidate ->
-                        FilterChip(
-                            selected = tool == candidate,
-                            onClick = { tool = candidate },
-                            label = { Text(candidate.label) }
-                        )
-                    }
+                        .weight(1f)
+                        .padding(horizontal = 8.dp)
+                )
+                Text(
+                    text = brushWidth.roundToInt().toString(),
+                    style = MaterialTheme.typography.labelSmall
+                )
+                IconButton(onClick = { showMore = true }) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "Más")
                 }
+            }
 
-                Spacer(Modifier.height(10.dp))
-
-                Row(
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.Opacity,
+                    contentDescription = "Opacidad",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+                Slider(
+                    value = opacity,
+                    onValueChange = { opacity = it },
+                    valueRange = 0.1f..1f,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Palette.forEach { paletteColor ->
-                        Box(
-                            modifier = Modifier
-                                .size(if (paletteColor == color) 34.dp else 28.dp)
-                                .clip(CircleShape)
-                                .background(paletteColor)
-                                .border(
-                                    width = if (paletteColor == color) 3.dp else 1.dp,
-                                    color = if (paletteColor == color) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        Color(0x33000000)
-                                    },
-                                    shape = CircleShape
-                                )
-                                .clickable {
-                                    color = paletteColor
-                                    if (tool == DrawTool.Eraser) tool = DrawTool.Brush
-                                }
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.sweepGradient(
-                                    listOf(
-                                        Color.Red,
-                                        Color.Yellow,
-                                        Color.Green,
-                                        Color.Cyan,
-                                        Color.Blue,
-                                        Color.Magenta,
-                                        Color.Red
-                                    )
-                                )
-                            )
-                            .clickable { showColorPicker = true },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "+",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(6.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Grosor",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Slider(
-                        value = brushWidth,
-                        onValueChange = { brushWidth = it },
-                        valueRange = 2f..40f,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 10.dp)
-                    )
-                    Text(
-                        text = brushWidth.toInt().toString(),
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-
-                Spacer(Modifier.height(6.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            photoPicker.launch(
-                                PickVisualMediaRequest(
-                                    ActivityResultContracts.PickVisualMedia.ImageOnly
-                                )
-                            )
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.Image, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Foto")
-                    }
-
-                    if (hasBackground) {
-                        OutlinedButton(
-                            onClick = { vm.removeBackgroundPhoto() },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.Delete, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Quitar foto")
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(8.dp))
-
-                OutlinedButton(
-                    onClick = saveToGallery,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.Save, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Guardar en galería")
-                }
+                        .weight(1f)
+                        .padding(horizontal = 8.dp)
+                )
+                Text(
+                    text = "${(opacity * 100).roundToInt()}%",
+                    style = MaterialTheme.typography.labelSmall
+                )
+                Spacer(Modifier.width(48.dp))
             }
         }
     }
 
     if (showColorPicker) {
-        ColorPickerDialog(
-            initial = color,
+        ColorPickerSheet(
+            initialColor = color,
+            recentColors = vm.recentColors,
             onDismiss = { showColorPicker = false },
             onPick = { picked ->
                 color = picked
+                vm.rememberColor(picked.toArgb().toLong() and 0xFFFFFFFFL)
                 if (tool == DrawTool.Eraser) tool = DrawTool.Brush
                 showColorPicker = false
             }
         )
     }
+
+    if (showMore) {
+        MoreActionsSheet(
+            hasPhoto = hasPhoto,
+            currentBackgroundArgb = backgroundColor.toArgb().toLong() and 0xFFFFFFFFL,
+            onDismiss = { showMore = false },
+            onPhoto = {
+                showMore = false
+                photoPicker.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+            onRemovePhoto = { vm.removeBackgroundPhoto() },
+            onSave = {
+                showMore = false
+                saveToGallery()
+            },
+            onBackgroundColor = { vm.setBackgroundColor(it) }
+        )
+    }
 }
 
 @Composable
-private fun ColorPickerDialog(
-    initial: Color,
-    onDismiss: () -> Unit,
-    onPick: (Color) -> Unit
+private fun ToolButton(
+    tool: DrawTool,
+    selected: Boolean,
+    onClick: () -> Unit
 ) {
-    val hsv = remember(initial) {
-        FloatArray(3).also { android.graphics.Color.colorToHSV(initial.toArgb(), it) }
+    val container = if (selected) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        Color.Transparent
     }
-    var hue by remember { mutableFloatStateOf(hsv[0]) }
-    var saturation by remember { mutableFloatStateOf(hsv[1]) }
-    var value by remember { mutableFloatStateOf(hsv[2]) }
+    val content = if (selected) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
 
-    val current = Color.hsv(hue % 360f, saturation, value)
+    Column(
+        modifier = Modifier
+            .width(46.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(container)
+            .clickable(onClick = onClick)
+            .padding(vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(
+            imageVector = tool.icon,
+            contentDescription = tool.label,
+            tint = content,
+            modifier = Modifier.size(22.dp)
+        )
+        Text(
+            text = tool.label,
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Medium,
+            color = content,
+            maxLines = 1
+        )
+    }
+}
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Color personalizado") },
-        text = {
-            Column {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(current)
-                )
-                Spacer(Modifier.height(12.dp))
-                Text("Tono", style = MaterialTheme.typography.labelMedium)
-                Slider(
-                    value = hue,
-                    onValueChange = { hue = it },
-                    valueRange = 0f..360f
-                )
-                Text("Saturación", style = MaterialTheme.typography.labelMedium)
-                Slider(
-                    value = saturation,
-                    onValueChange = { saturation = it },
-                    valueRange = 0f..1f
-                )
-                Text("Brillo", style = MaterialTheme.typography.labelMedium)
-                Slider(
-                    value = value,
-                    onValueChange = { value = it },
-                    valueRange = 0f..1f
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onPick(current) }) {
-                Text("Elegir")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancelar")
-            }
-        }
+@Composable
+private fun ColorSwatch(color: Color, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .background(color)
+            .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
+            .clickable(onClick = onClick)
     )
 }

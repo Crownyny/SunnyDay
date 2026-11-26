@@ -2,13 +2,16 @@
 
 App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo en tiempo real con tu pareja.
 
-## Estado actual (v0.5.0)
+## Estado actual (v0.6.0)
 
 - **Nombre SunnyDay** e **icono del sol** (Icon.png adaptativo).
 - **Título con 62 frases** sacadas de la conversación: rota sola cada 25 s y cambia al tocarlo.
-- Lienzo con **pincel, línea, rectángulo, círculo, bote de pintura y borrador**.
+- **Interfaz de dibujo compacta**: barra superior fina + dos filas de herramientas con iconos (sin panel apilado).
+- Herramientas: **pincel, línea, rectángulo, círculo, bote, pipeta y borrador**.
+- **Selector de color completo**: cuadrado saturación/brillo, barra de tono, paleta, colores recientes y hex.
+- **Opacidad** ajustable (10–100 %).
+- **Color de fondo del lienzo** (6 tonos suaves).
 - **Cargar una foto** como fondo del lienzo (se sincroniza y se puede quitar).
-- Paleta de 12 colores + **selector de color personalizado** (tono/saturación/brillo).
 - **Grosor ajustable** con deslizador (2–40 dp).
 - **Deshacer y rehacer**.
 - **Guardar el dibujo actual en la galería** (Pictures/SunnyDay).

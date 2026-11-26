@@ -83,7 +83,8 @@ class DrawingRepository(private val context: Context) {
         val safeHeight = height.coerceAtLeast(1)
         val bitmap = Bitmap.createBitmap(safeWidth, safeHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        canvas.drawColor(Color.WHITE)
+        val backgroundColor = backgroundColorOf(drawing)
+        canvas.drawColor(backgroundColor)
 
         val sourceWidth = if (drawing.canvasWidth > 0) drawing.canvasWidth else safeWidth
         val sourceHeight = if (drawing.canvasHeight > 0) drawing.canvasHeight else safeHeight
@@ -109,7 +110,7 @@ class DrawingRepository(private val context: Context) {
         }
 
         drawing.strokes
-            .filter { it.tool != "background" }
+            .filter { it.tool != "background" && it.tool != "background_color" }
             .forEach { stroke ->
                 if (stroke.tool == "fill") {
                     val point = stroke.points.firstOrNull()
@@ -119,7 +120,7 @@ class DrawingRepository(private val context: Context) {
                         floodFill(bitmap, targetX, targetY, stroke.colorArgb.toInt(), 16)
                     }
                 } else {
-                    drawStroke(canvas, paint, stroke)
+                    drawStroke(canvas, paint, stroke, backgroundColor)
                 }
             }
 
@@ -171,7 +172,7 @@ class DrawingRepository(private val context: Context) {
             val index = stack[--top]
             val pixel = pixels[index]
             if (!isClose(pixel, target, tolerance)) continue
-            pixels[index] = color
+            pixels[index] = blend(color, pixels[index])
 
             val x = index % width
             val y = index / width
@@ -215,11 +216,35 @@ class DrawingRepository(private val context: Context) {
             abs(Color.blue(a) - Color.blue(b)) <= tolerance &&
             abs(Color.alpha(a) - Color.alpha(b)) <= tolerance
 
-    private fun drawStroke(canvas: Canvas, paint: Paint, stroke: Stroke) {
+    private fun blend(source: Int, destination: Int): Int {
+        val alpha = Color.alpha(source)
+        if (alpha == 255) return source
+        if (alpha == 0) return destination
+
+        val inverse = 255 - alpha
+        val red = (Color.red(source) * alpha + Color.red(destination) * inverse) / 255
+        val green = (Color.green(source) * alpha + Color.green(destination) * inverse) / 255
+        val blue = (Color.blue(source) * alpha + Color.blue(destination) * inverse) / 255
+        return Color.argb(255, red, green, blue)
+    }
+
+    private fun backgroundColorOf(drawing: Drawing): Int =
+        drawing.strokes
+            .lastOrNull { it.tool == "background_color" }
+            ?.colorArgb
+            ?.toInt()
+            ?: Color.WHITE
+
+    private fun drawStroke(
+        canvas: Canvas,
+        paint: Paint,
+        stroke: Stroke,
+        backgroundColor: Int
+    ) {
         val points = stroke.points
         if (points.isEmpty()) return
 
-        paint.color = if (stroke.eraser) Color.WHITE else stroke.colorArgb.toInt()
+        paint.color = if (stroke.eraser) backgroundColor else stroke.colorArgb.toInt()
         paint.strokeWidth = if (stroke.eraser) stroke.width * 3f else stroke.width
 
         when (stroke.tool) {
