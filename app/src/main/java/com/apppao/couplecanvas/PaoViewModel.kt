@@ -13,6 +13,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.core.content.ContextCompat
 import com.apppao.couplecanvas.data.DrawingRepository
+import com.apppao.couplecanvas.data.DefaultTitleMessages
 import com.apppao.couplecanvas.data.GallerySaver
 import com.apppao.couplecanvas.data.HistoryRepository
 import com.apppao.couplecanvas.data.notifyDrawingUpdated
@@ -101,9 +102,6 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     var titleMessages by mutableStateOf<List<TitleMessage>>(emptyList())
         private set
 
-    var partnerTitleMessages by mutableStateOf<List<TitleMessage>>(emptyList())
-        private set
-
     var messagesAvailable by mutableStateOf(true)
         private set
 
@@ -115,6 +113,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     private var persistJob: Job? = null
     private val persistMutex = Mutex()
     private var historyLoaded = false
+    private var seedingDefaults = false
 
     private lateinit var syncManager: SyncManager
 
@@ -291,7 +290,6 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (messageApi == null) {
             titleMessages = emptyList()
-            partnerTitleMessages = emptyList()
         } else {
             loadMessages()
         }
@@ -304,6 +302,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
                 .onSuccess { messages ->
                     applyMessages(messages)
                     messagesAvailable = true
+                    maybeSeedDefaultMessages()
                 }
                 .onFailure {
                     messagesAvailable = false
@@ -314,7 +313,45 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun applyMessages(messages: List<TitleMessage>) {
         titleMessages = messages
-        partnerTitleMessages = messages.filter { it.author != deviceId }
+    }
+
+    private fun maybeSeedDefaultMessages() {
+        val room = roomCode?.takeIf { it.isNotBlank() } ?: return
+        val prefKey = "defaults_migrated_$room"
+        if (preferences.getBoolean(prefKey, false)) return
+
+        if (titleMessages.any { it.id.startsWith("default-$room-") }) {
+            preferences.edit().putBoolean(prefKey, true).apply()
+            return
+        }
+
+        val api = messageApi ?: return
+        if (seedingDefaults) return
+        seedingDefaults = true
+
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val messages = DefaultTitleMessages.mapIndexed { index, text ->
+                TitleMessage(
+                    id = "default-$room-${index.toString().padStart(2, '0')}",
+                    author = deviceId,
+                    text = text,
+                    createdAt = now + index,
+                    updatedAt = now + index
+                )
+            }
+
+            val ok = runCatching {
+                messages.forEach { api.addMessage(it) }
+                true
+            }.getOrDefault(false)
+
+            if (ok) {
+                preferences.edit().putBoolean(prefKey, true).apply()
+                loadMessages()
+            }
+            seedingDefaults = false
+        }
     }
 
     fun addTitleMessage(text: String, onResult: (Boolean) -> Unit) {

@@ -67,70 +67,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.random.Random
 
-private val TitlePhrases = listOf(
-    "Mi princesa",
-    "Mi niña hermosa",
-    "Mi hermosa",
-    "Mi guapa",
-    "Mi bonita",
-    "Mi preciosa",
-    "Mi vida hermosa",
-    "Mi amor, hermosa",
-    "Mi corazón es tuyop",
-    "Me tienes loquito oye",
-    "Me haces muy feliii",
-    "Eres mía",
-    "Amo que seas mía",
-    "Tan tierna tú",
-    "Guapa y tierna, mi amor",
-    "Hermosa de pies a cabeza",
-    "Mi pedacito de cielo",
-    "Mi persona bonita",
-    "Tuyoooo",
-    "Siempre tuyo",
-    "Te amooooo",
-    "Te taño",
-    "Te pienso",
-    "Te elegiría una y mil veces",
-    "Mi solecito",
-    "Te amo montones gigantones",
-    "Me encantas montones gigantones",
-    "Me encantas montones gigantones, mi amor",
-    "Te amo montones gigantones, mi amor",
-    "Te extraño mucho, mi amor",
-    "Te extraño montones gigantones",
-    "Me encantas, amor",
-    "Me encantas muchísimo",
-    "Me encantas, punto",
-    "Te amo mucho, mi amor",
-    "Te amo mucho más",
-    "Te quiero conmigo",
-    "Extraño besar cada parte de ti",
-    "Extraño abrazarte fuerte",
-    "Cada parte de ti me hace falta",
-    "Cada parte de ti es mi favorita",
-    "Amo cada parte de ti",
-    "Me encanta cada parte de ti",
-    "Quiero tenerte cerquita",
-    "Teletransportate amor",
-    "Te extraño hasta mas alla de las galaxias",
-    "¿Ya comiste, mi amor?",
-    "Cuídate mucho, mi amor",
-    "Mantente preciosa",
-    "Besos, mi amor",
-    "Besitos montones gigantones",
-    "Que tengas un lindo día",
-    "Te mando un abrazo gigantón",
-    "Eres un encanto de pies a cabeza",
-    "De pies a cabeza y de mente al alma",
-    "Amo que nuestras almas se enlacen",
-    "Me encantas súper gigantón",
-    "Meno amor",
-    "Chero sus besos",
-    "Te chero conmigo cielo",
-    "MyLoveCotton",
-    "Toma awita pofi"
-)
 
 private fun nextTitleIndex(current: Int, size: Int): Int {
     if (size <= 1) return 0
@@ -153,8 +89,8 @@ fun HomeScreen(
     var preview by remember { mutableStateOf<ImageBitmap?>(null) }
     var showWallpaperDialog by remember { mutableStateOf(false) }
 
-    val phrases = remember(vm.partnerTitleMessages) {
-        (vm.partnerTitleMessages.map { it.text } + TitlePhrases).distinct()
+    val phrases = remember(vm.titleMessages) {
+        vm.titleMessages.map { it.text }.distinct()
     }
     var titleIndex by remember { mutableIntStateOf(0) }
 
