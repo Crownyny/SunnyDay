@@ -1,0 +1,76 @@
+-- Pao · Esquema de sincronización
+-- Ejecutar en Supabase → SQL Editor → New query → Run.
+-- La tabla queda protegida por RLS; el acceso pasa solo por estas funciones.
+
+create table if not exists public.pao_strokes (
+    id text primary key,
+    room text not null,
+    sender text not null,
+    payload jsonb not null,
+    created_at bigint not null
+);
+
+create index if not exists pao_strokes_room_created_idx
+    on public.pao_strokes (room, created_at);
+
+alter table public.pao_strokes enable row level security;
+-- Sin políticas directas: la tabla solo se usa a través de las funciones.
+
+create or replace function public.pao_get_strokes(p_room text)
+returns setof jsonb
+language sql
+security definer
+set search_path = public
+as $$
+    select payload
+    from public.pao_strokes
+    where room = p_room
+    order by created_at, id;
+$$;
+
+create or replace function public.pao_add_stroke(
+    p_room text,
+    p_id text,
+    p_sender text,
+    p_payload jsonb,
+    p_created_at bigint
+)
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+    insert into public.pao_strokes (id, room, sender, payload, created_at)
+    values (p_id, p_room, p_sender, p_payload, p_created_at)
+    on conflict (id) do nothing;
+$$;
+
+create or replace function public.pao_delete_stroke(p_room text, p_id text)
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+    delete from public.pao_strokes
+    where room = p_room and id = p_id;
+$$;
+
+create or replace function public.pao_clear_room(p_room text)
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+    delete from public.pao_strokes
+    where room = p_room;
+$$;
+
+revoke all on function public.pao_get_strokes(text) from public;
+revoke all on function public.pao_add_stroke(text, text, text, jsonb, bigint) from public;
+revoke all on function public.pao_delete_stroke(text, text) from public;
+revoke all on function public.pao_clear_room(text) from public;
+
+grant execute on function public.pao_get_strokes(text) to anon, authenticated;
+grant execute on function public.pao_add_stroke(text, text, text, jsonb, bigint) to anon, authenticated;
+grant execute on function public.pao_delete_stroke(text, text) to anon, authenticated;
+grant execute on function public.pao_clear_room(text) to anon, authenticated;

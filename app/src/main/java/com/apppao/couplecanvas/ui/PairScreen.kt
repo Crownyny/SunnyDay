@@ -1,0 +1,184 @@
+package com.apppao.couplecanvas.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.apppao.couplecanvas.PaoViewModel
+import com.apppao.couplecanvas.sync.SyncStatus
+
+@Composable
+fun PairScreen(vm: PaoViewModel, onBack: () -> Unit) {
+    var code by remember { mutableStateOf(vm.roomCode.orEmpty()) }
+    var message by remember { mutableStateOf<String?>(null) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .systemBarsPadding()
+            .padding(horizontal = 24.dp, vertical = 8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
+            }
+            Text("Pareja", style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.weight(1f))
+            SyncBadge(vm.syncStatus)
+        }
+
+        Spacer(Modifier.height(24.dp))
+
+        Text(
+            text = "Código de pareja",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "Escriban el mismo código en los dos teléfonos y el lienzo se compartirá en tiempo real.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Spacer(Modifier.height(24.dp))
+
+        OutlinedTextField(
+            value = code,
+            onValueChange = { code = it.uppercase().take(8) },
+            label = { Text("Código (8 caracteres)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+            textStyle = MaterialTheme.typography.headlineSmall.copy(
+                fontFamily = FontFamily.Monospace,
+                letterSpacing = 6.sp
+            )
+        )
+
+        Spacer(Modifier.height(16.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Button(
+                onClick = {
+                    vm.connectRoom(code)
+                    message = if (code.isBlank()) {
+                        "Modo local activado"
+                    } else {
+                        "Sala guardada: ${vm.roomCode ?: "-"}"
+                    }
+                },
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Text("Conectar")
+            }
+            OutlinedButton(
+                onClick = {
+                    code = vm.newRoomCode()
+                    message = "Código generado: $code"
+                },
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Text("Generar")
+            }
+        }
+
+        message?.let {
+            Spacer(Modifier.height(16.dp))
+            Text(text = it, color = MaterialTheme.colorScheme.primary)
+        }
+
+        if (!vm.persistenceAvailable) {
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = "El historial en la nube no está configurado. Ejecuta el SQL de supabase/schema.sql para que los dibujos se guarden y se recuperen al entrar.",
+                color = Color(0xFFB3261E),
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+
+        Spacer(Modifier.height(24.dp))
+
+        Text(
+            text = "Cómo probar el fondo de pantalla",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "• Botón «Fondo»: fija el último dibujo como fondo al instante.\n" +
+                "• Widget: mantén pulsado el inicio → Widgets → Pao.\n" +
+                "• Fondo animado: Ajustes → Fondo de pantalla → Fondos animados → Pao.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun SyncBadge(status: SyncStatus) {
+    val color = when (status) {
+        SyncStatus.Connected -> Color(0xFF2E9E5B)
+        SyncStatus.Connecting -> Color(0xFFE0A020)
+        SyncStatus.Disconnected -> Color(0xFF8A8A8A)
+    }
+    val label = when (status) {
+        SyncStatus.Connected -> "En vivo"
+        SyncStatus.Connecting -> "Conectando"
+        SyncStatus.Disconnected -> "Sin conexión"
+    }
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(9.dp)
+                .clip(CircleShape)
+                .background(color)
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = color
+        )
+    }
+}

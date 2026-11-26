@@ -1,0 +1,22 @@
+# Gradle / build
+.gradle/
+build/
+app/build/
+captures/
+.cxx/
+
+# Android Studio / IDE
+.idea/
+*.iml
+local.properties
+
+# APKs generados (se conservan fuera de git)
+*.apk
+
+# Chat crudo de WhatsApp (privado)
+PaoChat/chat.txt
+PaoChat/chat.md
+
+# Sistema
+.DS_Store
+Thumbs.db
