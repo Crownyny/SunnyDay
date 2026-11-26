@@ -43,7 +43,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.apppao.couplecanvas.AppProfile
 import com.apppao.couplecanvas.PaoViewModel
 import com.apppao.couplecanvas.model.TitleMessage
 
@@ -82,11 +81,7 @@ fun MessagesScreen(vm: PaoViewModel, onBack: () -> Unit) {
 
         Column(modifier = Modifier.padding(horizontal = 16.dp)) {
             Text(
-                text = if (vm.profile == AppProfile.Pao) {
-                    "Los mensajes que escribas aparecen en el inicio de Yo. Los que escriba Yo aparecen en el tuyo."
-                } else {
-                    "Los mensajes que escribas aparecen en el inicio de Pao. Los que escriba Pao aparecen en el tuyo."
-                },
+                text = "Los mensajes que escribas aparecen en el inicio de la otra persona. Los suyos aparecen en el tuyo.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -116,15 +111,7 @@ fun MessagesScreen(vm: PaoViewModel, onBack: () -> Unit) {
                     value = newText,
                     onValueChange = { newText = it.take(80) },
                     modifier = Modifier.weight(1f),
-                    placeholder = {
-                        Text(
-                            if (vm.profile == AppProfile.Pao) {
-                                "Nuevo mensaje para Yo"
-                            } else {
-                                "Nuevo mensaje para Pao"
-                            }
-                        )
-                    },
+                    placeholder = { Text("Escribe un mensaje") },
                     singleLine = true,
                     enabled = vm.profile != null && vm.roomCode != null
                 )
@@ -206,13 +193,7 @@ fun MessagesScreen(vm: PaoViewModel, onBack: () -> Unit) {
                                 )
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    text = if (mine) {
-                                        "Tú"
-                                    } else if (vm.profile == AppProfile.Pao) {
-                                        "Yo"
-                                    } else {
-                                        "Pao"
-                                    },
+                                    text = if (mine) "Tú" else "Pareja",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
