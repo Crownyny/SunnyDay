@@ -407,7 +407,7 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                     if (isPlacingPhoto) {
                         detectTransformGestures { _, pan, zoom, _ ->
                             photoOffset += pan
-                            photoScale = (photoScale * zoom).coerceIn(0.5f, 3f)
+                            photoScale = (photoScale * zoom).coerceIn(0.25f, 3f)
                         }
                     } else {
                     when (tool) {
@@ -421,7 +421,7 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
 
                         DrawTool.Move -> detectTransformGestures { centroid, pan, zoom, _ ->
                             val oldScale = viewScale
-                            val newScale = (viewScale * zoom).coerceIn(1f, 5f)
+                            val newScale = (viewScale * zoom).coerceIn(0.25f, 5f)
                             val factor = newScale / oldScale
                             viewOffset = centroid - (centroid - viewOffset) * factor + pan
                             viewScale = newScale
@@ -632,8 +632,7 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                 )
             }
             if (!isPlacingPhoto && tool == DrawTool.Move) {
-                Text(
-                    text = "Arrastra para explorar todo el dibujo · Pellizca para zoom",
+                Row(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 12.dp)
@@ -642,9 +641,21 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                             shape = RoundedCornerShape(20.dp)
                         )
                         .padding(horizontal = 14.dp, vertical = 6.dp),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Arrastra · Pellizca para zoom",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "${(viewScale * 100).roundToInt()} %",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
         }
         }

@@ -13,8 +13,8 @@ android {
         applicationId = "com.apppao.couplecanvas"
         minSdk = 26
         targetSdk = 35
-        versionCode = 18
-        versionName = "0.12.0"
+        versionCode = 19
+        versionName = "0.12.1"
 
         buildConfigField(
             "String",
