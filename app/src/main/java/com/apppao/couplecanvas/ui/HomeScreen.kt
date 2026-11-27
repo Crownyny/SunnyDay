@@ -116,12 +116,10 @@ fun HomeScreen(
 
     LaunchedEffect(vm.drawing) {
         val drawing = vm.drawing
-        val width = if (drawing.canvasWidth > 0) drawing.canvasWidth else 720
-        val height = if (drawing.canvasHeight > 0) drawing.canvasHeight else 1280
-        val bitmap = withContext(Dispatchers.Default) {
-            vm.render(drawing, width, height)
+        val rendered = withContext(Dispatchers.Default) {
+            vm.renderContent(drawing)
         }
-        preview = bitmap.asImageBitmap()
+        preview = rendered.bitmap.asImageBitmap()
     }
 
     val applyWallpaper: (WallpaperTarget) -> Unit = { target ->
@@ -234,7 +232,7 @@ fun HomeScreen(
                     .pointerInput(Unit) {
                         detectTransformGestures { centroid, pan, zoom, _ ->
                             val oldScale = previewScale
-                            val newScale = (oldScale * zoom).coerceIn(1f, 4f)
+                            val newScale = (oldScale * zoom).coerceIn(0.25f, 4f)
                             val factor = newScale / oldScale
                             var newOffset =
                                 centroid - (centroid - previewOffset) * factor + pan
@@ -264,9 +262,12 @@ fun HomeScreen(
                         contentScale = ContentScale.Fit
                     )
 
-                    if (previewScale > 1.01f || previewOffset != Offset.Zero) {
+                    if (previewScale < 0.99f ||
+                        previewScale > 1.01f ||
+                        previewOffset != Offset.Zero
+                    ) {
                         Text(
-                            text = "Arrastra · Pellizca · Toca aquí para centrar",
+                            text = "Arrastra · Pellizca para acercar/alejar · Toca aquí para centrar",
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .padding(bottom = 10.dp)
