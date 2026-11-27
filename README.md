@@ -2,7 +2,7 @@
 
 App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo en tiempo real con tu pareja.
 
-## Estado actual (v0.11.2)
+## Estado actual (v0.11.3)
 
 - **Nombre SunnyDay** e **icono del sol** (Icon.png adaptativo).
 - **Título con mensajes de la pareja**: rota sola cada 25 s y cambia al tocarlo. En tu inicio solo aparecen los mensajes de la otra persona; los tuyos se gestionan en «Mensajes».
@@ -12,7 +12,7 @@ App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo
 - **Opacidad** ajustable (10–100 %).
 - **Color de fondo del lienzo** (6 tonos suaves).
 - **Cargar una foto** como fondo: se puede **arrastrar y pellizcar** para colocarla antes de confirmar (se sincroniza y se puede quitar).
-- **Reinicio diario:** al cambiar el día se archiva el dibujo anterior y el lienzo empieza limpio.
+- **Reinicio diario:** al cambiar el día se archiva el dibujo anterior y el lienzo empieza limpio. Cada teléfono archiva su copia antes de aceptar el reinicio del otro, así el historial no se pierde porque el otro teléfono reinicie primero.
 - **Historial de dibujos:** cuadrícula por día con visor y opción de guardar en galería.
 - **Conexión en segundo plano:** interruptor en «Pareja» con notificación fija; acceso directo a la optimización de batería.
 - **Tablero consistente:** proporción fija 3:4 en todos los dispositivos.
@@ -41,8 +41,8 @@ También crea `pao_messages` para los mensajes de título compartidos. Las funci
 
 ## Mensajes e identidad
 
-1. En **Pareja → ¿Quién eres?** cada teléfono elige **Yo** (el dueño) o **Pao**.
-2. En **Mensajes**, cada uno escribe los suyos; solo puede editar o borrar los propios.
+1. En **Pareja → ¿Quién eres?** cada teléfono elige **Julio** o **Pao**.
+2. En **Mensajes** solo aparecen los mensajes propios: cada uno escribe, edita y borra los suyos. Los de la otra persona se ven en el inicio, no en la pantalla de edición.
 3. El inicio muestra únicamente los mensajes de la otra persona. Si aún no hay ninguno, aparece «Te amuu <3».
 4. El teléfono del dueño se reconoce solo; el de Pao también en cuanto tenga algún mensaje suyo en la sala. Si no, basta con elegir **Pao** una vez.
 

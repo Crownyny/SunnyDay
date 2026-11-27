@@ -170,6 +170,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
 
     private var persistJob: Job? = null
     private val persistMutex = Mutex()
+    private val archiveMutex = Mutex()
     private var historyLoaded = false
     private var seedingDefaults = false
 
@@ -793,20 +794,39 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             val snapshot = drawing
-            val hasContent = snapshot.strokes.any {
-                it.tool != "day_marker" && it.tool != "background_color"
-            }
-            if (hasContent) {
-                withContext(Dispatchers.IO) {
-                    runCatching { historyRepository.archive(markerDay, snapshot) }
-                }
-            }
+            archiveSnapshot(markerDay, snapshot)
 
             val newMarker = dayMarker(today)
             drawing = drawing.copy(strokes = listOf(newMarker))
             persist()
             syncManager.sendClear()
             syncManager.sendStroke(newMarker)
+        }
+    }
+
+    /** Archiva un dibujo de un día anterior si este teléfono aún conserva la copia. */
+    private fun archivePastDay(snapshot: Drawing) {
+        val markerDay = snapshot.strokes
+            .lastOrNull { it.tool == "day_marker" }
+            ?.dayKey
+            ?: return
+        if (markerDay == LocalDate.now().toString()) return
+        viewModelScope.launch { archiveSnapshot(markerDay, snapshot) }
+    }
+
+    private suspend fun archiveSnapshot(day: String, snapshot: Drawing) {
+        val hasContent = snapshot.strokes.any {
+            it.tool != "day_marker" && it.tool != "background_color"
+        }
+        if (!hasContent) return
+
+        archiveMutex.withLock {
+            withContext(Dispatchers.IO) {
+                runCatching { historyRepository.archive(day, snapshot) }
+                    .onFailure {
+                        Log.w("PaoHistory", "No se pudo archivar el dibujo de $day", it)
+                    }
+            }
         }
     }
 
@@ -851,6 +871,9 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     private fun applyHistory(result: Result<List<Stroke>>) {
         historyLoaded = true
         result.onSuccess { remote ->
+            // Antes de aceptar el estado remoto, guarda el dibujo de ayer si
+            // este teléfono todavía lo tiene (el otro pudo reiniciar la sala).
+            archivePastDay(drawing)
             clearRedo()
             persistenceAvailable = true
             val code = roomCode ?: return@onSuccess
@@ -902,6 +925,12 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun applyRemoteStroke(stroke: Stroke) {
         if (drawing.strokes.any { it.id == stroke.id }) return
+        if (stroke.tool == "day_marker") {
+            val currentDay = drawing.strokes.lastOrNull { it.tool == "day_marker" }?.dayKey
+            if (stroke.dayKey != null && stroke.dayKey != currentDay) {
+                archivePastDay(drawing)
+            }
+        }
         clearRedo()
         drawing = drawing.copy(
             strokes = (drawing.strokes + stroke).sortedBy { it.createdAt }
@@ -919,6 +948,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun applyRemoteClear() {
+        archivePastDay(drawing)
         clearRedo()
         if (drawing.strokes.isEmpty()) return
         drawing = Drawing(

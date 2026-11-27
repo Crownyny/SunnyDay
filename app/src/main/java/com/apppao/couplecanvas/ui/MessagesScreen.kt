@@ -52,6 +52,13 @@ fun MessagesScreen(vm: PaoViewModel, onBack: () -> Unit) {
     var newText by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf<TitleMessage?>(null) }
     var deleting by remember { mutableStateOf<TitleMessage?>(null) }
+    val myMessages = remember(vm.titleMessages, vm.authorId, vm.profile) {
+        if (vm.profile == null) {
+            emptyList()
+        } else {
+            vm.titleMessages.filter { it.author == vm.authorId }
+        }
+    }
 
     LaunchedEffect(Unit) {
         vm.loadMessages()
@@ -81,7 +88,7 @@ fun MessagesScreen(vm: PaoViewModel, onBack: () -> Unit) {
 
         Column(modifier = Modifier.padding(horizontal = 16.dp)) {
             Text(
-                text = "Los mensajes que escribas aparecen en el inicio de la otra persona. Los suyos aparecen en el tuyo.",
+                text = "Aquí gestionas tus mensajes. Los que escribas aparecen en el inicio de la otra persona.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -155,13 +162,13 @@ fun MessagesScreen(vm: PaoViewModel, onBack: () -> Unit) {
 
         Spacer(Modifier.height(12.dp))
 
-        if (vm.titleMessages.isEmpty()) {
+        if (myMessages.isEmpty()) {
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "Todavía no hay mensajes.\nEscribe el primero para Pao.",
+                    text = "Todavía no has escrito mensajes.\nEscribe el primero.",
                     textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -172,8 +179,7 @@ fun MessagesScreen(vm: PaoViewModel, onBack: () -> Unit) {
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(vm.titleMessages, key = { it.id }) { message ->
-                    val mine = vm.profile != null && message.author == vm.authorId
+                items(myMessages, key = { it.id }) { message ->
                     Card(
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(
@@ -193,18 +199,16 @@ fun MessagesScreen(vm: PaoViewModel, onBack: () -> Unit) {
                                 )
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    text = if (mine) "Tú" else "Pareja",
+                                    text = "Tú",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
-                            if (mine) {
-                                IconButton(onClick = { editing = message }) {
-                                    Icon(Icons.Default.Edit, contentDescription = "Editar")
-                                }
-                                IconButton(onClick = { deleting = message }) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Eliminar")
-                                }
+                            IconButton(onClick = { editing = message }) {
+                                Icon(Icons.Default.Edit, contentDescription = "Editar")
+                            }
+                            IconButton(onClick = { deleting = message }) {
+                                Icon(Icons.Default.Delete, contentDescription = "Eliminar")
                             }
                         }
                     }

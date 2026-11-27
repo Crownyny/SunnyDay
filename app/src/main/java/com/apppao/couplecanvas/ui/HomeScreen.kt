@@ -316,39 +316,51 @@ fun HomeScreen(
     if (showWallpaperDialog) {
         AlertDialog(
             onDismissRequest = { showWallpaperDialog = false },
-            title = { Text("¿Dónde pongo el dibujo?") },
+            title = { Text("Fondo de pantalla") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     WallpaperOption(
-                        icon = Icons.Default.Home,
-                        title = "Pantalla de inicio",
-                        subtitle = "Solo el home screen",
-                        onClick = { applyWallpaper(WallpaperTarget.Home) }
-                    )
-                    WallpaperOption(
-                        icon = Icons.Default.Lock,
-                        title = "Pantalla de bloqueo",
-                        subtitle = "Solo la pantalla de bloqueo",
-                        onClick = { applyWallpaper(WallpaperTarget.Lock) }
-                    )
-                    WallpaperOption(
-                        icon = Icons.Default.Wallpaper,
-                        title = "Ambas",
-                        subtitle = "Inicio y bloqueo",
-                        onClick = { applyWallpaper(WallpaperTarget.Both) }
-                    )
-                    WallpaperOption(
                         icon = Icons.Default.Crop,
-                        title = "Recortar zona del dibujo",
+                        title = "Mover y recortar",
                         subtitle = if (vm.wallpaperCrop != null) {
-                            "Recorte activo · toca para ajustarlo"
+                            "Ajusta el recorte guardado"
                         } else {
-                            "Elige qué parte se ve, sin barras"
+                            "Elige la zona exacta que se verá, sin barras"
                         },
                         onClick = {
                             showWallpaperDialog = false
                             onCropWallpaper()
                         }
+                    )
+                    WallpaperOption(
+                        icon = Icons.Default.Home,
+                        title = "Pantalla de inicio",
+                        subtitle = if (vm.wallpaperCrop != null) {
+                            "Aplica el recorte guardado"
+                        } else {
+                            "Solo el home screen"
+                        },
+                        onClick = { applyWallpaper(WallpaperTarget.Home) }
+                    )
+                    WallpaperOption(
+                        icon = Icons.Default.Lock,
+                        title = "Pantalla de bloqueo",
+                        subtitle = if (vm.wallpaperCrop != null) {
+                            "Aplica el recorte guardado"
+                        } else {
+                            "Solo la pantalla de bloqueo"
+                        },
+                        onClick = { applyWallpaper(WallpaperTarget.Lock) }
+                    )
+                    WallpaperOption(
+                        icon = Icons.Default.Wallpaper,
+                        title = "Ambas",
+                        subtitle = if (vm.wallpaperCrop != null) {
+                            "Inicio y bloqueo con el recorte"
+                        } else {
+                            "Inicio y bloqueo"
+                        },
+                        onClick = { applyWallpaper(WallpaperTarget.Both) }
                     )
                     WallpaperOption(
                         icon = Icons.Default.Wallpaper,
