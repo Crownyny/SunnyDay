@@ -314,6 +314,9 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun renderContent(drawing: Drawing) = repository.renderContent(drawing)
 
+    fun renderForeground(drawing: Drawing, width: Int, height: Int) =
+        repository.renderForegroundToBitmap(drawing, width, height)
+
     fun saveNow() {
         persist()
     }
@@ -668,6 +671,34 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         canvasWidth: Int,
         canvasHeight: Int,
         onResult: (Boolean) -> Unit
+    ) = savePhotoLayer(
+        bitmap, offsetX, offsetY, scale, canvasWidth, canvasHeight,
+        asBackground = true, onResult = onResult
+    )
+
+    /** Añade una imagen por encima de los trazos actuales. */
+    fun addOverlayImage(
+        bitmap: Bitmap,
+        offsetX: Float,
+        offsetY: Float,
+        scale: Float,
+        canvasWidth: Int,
+        canvasHeight: Int,
+        onResult: (Boolean) -> Unit
+    ) = savePhotoLayer(
+        bitmap, offsetX, offsetY, scale, canvasWidth, canvasHeight,
+        asBackground = false, onResult = onResult
+    )
+
+    private fun savePhotoLayer(
+        bitmap: Bitmap,
+        offsetX: Float,
+        offsetY: Float,
+        scale: Float,
+        canvasWidth: Int,
+        canvasHeight: Int,
+        asBackground: Boolean,
+        onResult: (Boolean) -> Unit
     ) {
         viewModelScope.launch {
             val ok = withContext(Dispatchers.IO) {
@@ -721,25 +752,35 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
                     val storedOffsetY =
                         sourceTop - (safeSourceHeight - sourceDrawHeight) / 2f
 
-                    val background = Stroke(
+                    val layer = Stroke(
                         id = UUID.randomUUID().toString(),
                         sender = deviceId,
                         createdAt = System.currentTimeMillis(),
-                        tool = "background",
+                        tool = if (asBackground) "background" else "image",
                         imageBase64 = base64,
                         imageScale = scale,
                         imageOffsetX = storedOffsetX,
                         imageOffsetY = storedOffsetY
                     )
-                    val previous = drawing.strokes.filter { it.tool == "background" }
+                    val previous = if (asBackground) {
+                        drawing.strokes.filter { it.tool == "background" }
+                    } else {
+                        emptyList()
+                    }
+                    val baseStrokes = if (asBackground) {
+                        drawing.strokes.filterNot { it.tool == "background" }
+                    } else {
+                        drawing.strokes
+                    }
+
                     drawing = drawing.copy(
-                        strokes = drawing.strokes.filterNot { it.tool == "background" } + background,
+                        strokes = baseStrokes + layer,
                         canvasWidth = if (drawing.canvasWidth > 0) drawing.canvasWidth else canvasWidth,
                         canvasHeight = if (drawing.canvasHeight > 0) drawing.canvasHeight else canvasHeight
                     )
                     previous.forEach { syncManager.sendUndo(it.id) }
                     persist()
-                    syncManager.sendStroke(background)
+                    syncManager.sendStroke(layer)
                     true
                 }.getOrDefault(false)
             }

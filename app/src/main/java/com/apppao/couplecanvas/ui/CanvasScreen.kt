@@ -138,6 +138,8 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
 
     var pendingPhoto by remember { mutableStateOf<Bitmap?>(null) }
     var pendingPhotoImage by remember { mutableStateOf<ImageBitmap?>(null) }
+    var foregroundPreview by remember { mutableStateOf<ImageBitmap?>(null) }
+    var photoAsBackground by remember { mutableStateOf(true) }
     var photoOffset by remember { mutableStateOf(Offset.Zero) }
     var photoScale by remember { mutableFloatStateOf(1f) }
     var isPlacingPhoto by remember { mutableStateOf(false) }
@@ -187,6 +189,19 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
             vm.renderContent(drawing)
         }
         renderedContent = rendered
+    }
+
+    LaunchedEffect(isPlacingPhoto, photoAsBackground, drawing, canvasSize) {
+        if (isPlacingPhoto && photoAsBackground &&
+            canvasSize.width > 8 && canvasSize.height > 8
+        ) {
+            val bitmap = withContext(Dispatchers.Default) {
+                vm.renderForeground(drawing, canvasSize.width, canvasSize.height)
+            }
+            foregroundPreview = bitmap.asImageBitmap()
+        } else {
+            foregroundPreview = null
+        }
     }
 
     val saveResult: (Boolean) -> Unit = { ok ->
@@ -253,10 +268,18 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
         }
     }
 
+    val pickPhoto: (Boolean) -> Unit = { asBackground ->
+        photoAsBackground = asBackground
+        photoPicker.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+    }
+
     val cancelPhotoPlacement: () -> Unit = {
         pendingPhoto?.recycle()
         pendingPhoto = null
         pendingPhotoImage = null
+        foregroundPreview = null
         isSavingPhoto = false
         isPlacingPhoto = false
     }
@@ -265,26 +288,41 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
         val bitmap = pendingPhoto
         if (bitmap != null && !isSavingPhoto) {
             isSavingPhoto = true
-            vm.setBackgroundPhoto(
-                bitmap = bitmap,
-                offsetX = photoOffset.x,
-                offsetY = photoOffset.y,
-                scale = photoScale,
-                canvasWidth = canvasSize.width,
-                canvasHeight = canvasSize.height
-            ) { ok ->
+            val finish: (Boolean) -> Unit = { ok ->
                 bitmap.recycle()
                 pendingPhoto = null
                 pendingPhotoImage = null
+                foregroundPreview = null
                 isSavingPhoto = false
                 isPlacingPhoto = false
                 if (!ok) {
                     Toast.makeText(
                         context,
-                        "No se pudo guardar la foto",
+                        "No se pudo guardar la imagen",
                         Toast.LENGTH_SHORT
                     ).show()
                 }
+            }
+            if (photoAsBackground) {
+                vm.setBackgroundPhoto(
+                    bitmap = bitmap,
+                    offsetX = photoOffset.x,
+                    offsetY = photoOffset.y,
+                    scale = photoScale,
+                    canvasWidth = canvasSize.width,
+                    canvasHeight = canvasSize.height,
+                    onResult = finish
+                )
+            } else {
+                vm.addOverlayImage(
+                    bitmap = bitmap,
+                    offsetX = photoOffset.x,
+                    offsetY = photoOffset.y,
+                    scale = photoScale,
+                    canvasWidth = canvasSize.width,
+                    canvasHeight = canvasSize.height,
+                    onResult = finish
+                )
             }
         }
     }
@@ -351,7 +389,7 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
             }
             Text(
-                text = if (isPlacingPhoto) "Colocar foto" else "Dibujo",
+                text = if (isPlacingPhoto) "Colocar imagen" else "Dibujo",
                 style = MaterialTheme.typography.titleMedium
             )
             if (isPlacingPhoto) {
@@ -504,7 +542,7 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 drawRect(backgroundColor)
                 val photo = pendingPhotoImage
-                if (isPlacingPhoto && photo != null) {
+                if (isPlacingPhoto && photo != null && photoAsBackground) {
                     val fit = min(
                         size.width / photo.width.toFloat(),
                         size.height / photo.height.toFloat()
@@ -522,6 +560,17 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                         dstSize = IntSize(drawWidth.roundToInt(), drawHeight.roundToInt()),
                         filterQuality = FilterQuality.High
                     )
+                    foregroundPreview?.let { foreground ->
+                        drawImage(
+                            image = foreground,
+                            dstOffset = IntOffset.Zero,
+                            dstSize = IntSize(
+                                size.width.roundToInt().coerceAtLeast(1),
+                                size.height.roundToInt().coerceAtLeast(1)
+                            ),
+                            filterQuality = FilterQuality.High
+                        )
+                    }
                 } else {
                     renderedContent?.let { rendered ->
                         val image = rendered.bitmap.asImageBitmap()
@@ -541,6 +590,29 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                                 (image.height * bitmapScale * viewScale)
                                     .roundToInt()
                                     .coerceAtLeast(1)
+                            ),
+                            filterQuality = FilterQuality.High
+                        )
+                    }
+
+                    if (isPlacingPhoto && photo != null) {
+                        val fit = min(
+                            size.width / photo.width.toFloat(),
+                            size.height / photo.height.toFloat()
+                        )
+                        val drawScale = fit * photoScale
+                        val drawWidth = photo.width * drawScale
+                        val drawHeight = photo.height * drawScale
+                        val left = (size.width - drawWidth) / 2f + photoOffset.x
+                        val top = (size.height - drawHeight) / 2f + photoOffset.y
+                        drawImage(
+                            image = photo,
+                            srcOffset = IntOffset.Zero,
+                            srcSize = IntSize(photo.width, photo.height),
+                            dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
+                            dstSize = IntSize(
+                                drawWidth.roundToInt(),
+                                drawHeight.roundToInt()
                             ),
                             filterQuality = FilterQuality.High
                         )
@@ -795,9 +867,11 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
             onDismiss = { showMore = false },
             onPhoto = {
                 showMore = false
-                photoPicker.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                )
+                pickPhoto(true)
+            },
+            onOverlayImage = {
+                showMore = false
+                pickPhoto(false)
             },
             onRemovePhoto = { vm.removeBackgroundPhoto() },
             onSave = {

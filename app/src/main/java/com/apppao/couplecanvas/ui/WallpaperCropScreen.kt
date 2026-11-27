@@ -80,6 +80,7 @@ fun WallpaperCropScreen(vm: PaoViewModel, onBack: () -> Unit) {
     var centerY by remember { mutableFloatStateOf(initial?.centerY ?: 0.5f) }
     var preview by remember { mutableStateOf<ImageBitmap?>(null) }
     var applying by remember { mutableStateOf(false) }
+    var fullDrawing by remember { mutableStateOf(false) }
 
     LaunchedEffect(vm.drawing) {
         val bitmap = withContext(Dispatchers.Default) {
@@ -109,14 +110,7 @@ fun WallpaperCropScreen(vm: PaoViewModel, onBack: () -> Unit) {
     val apply: (WallpaperTarget) -> Unit = { target ->
         if (!applying) {
             applying = true
-            vm.setAsWallpaper(
-                target = target,
-                crop = WallpaperCrop(
-                    zoom = cropZoom,
-                    centerX = centerX,
-                    centerY = centerY
-                )
-            ) { ok ->
+            val onApplied: (Boolean) -> Unit = { ok ->
                 applying = false
                 Toast.makeText(
                     context,
@@ -124,6 +118,20 @@ fun WallpaperCropScreen(vm: PaoViewModel, onBack: () -> Unit) {
                     Toast.LENGTH_SHORT
                 ).show()
                 if (ok) onBack()
+            }
+            if (fullDrawing) {
+                vm.clearWallpaperCrop()
+                vm.setAsWallpaper(target, onApplied)
+            } else {
+                vm.setAsWallpaper(
+                    target = target,
+                    crop = WallpaperCrop(
+                        zoom = cropZoom,
+                        centerX = centerX,
+                        centerY = centerY
+                    ),
+                    onDone = onApplied
+                )
             }
         }
     }
@@ -161,7 +169,11 @@ fun WallpaperCropScreen(vm: PaoViewModel, onBack: () -> Unit) {
         }
 
         Text(
-            text = "El recuadro rosa es la zona que quedará de fondo. Arrastra el dibujo para moverlo y pellizca o usa el deslizador para acercarlo o alejarlo.",
+            text = if (fullDrawing) {
+                "Dibujo completo: se verá todo el tablero con bordes. Pulsa + para volver al recorte."
+            } else {
+                "El recuadro rosa es la zona que quedará de fondo. Arrastra el dibujo para moverlo y pellizca o usa el deslizador para acercarlo o alejarlo."
+            },
             modifier = Modifier.padding(horizontal = 20.dp),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

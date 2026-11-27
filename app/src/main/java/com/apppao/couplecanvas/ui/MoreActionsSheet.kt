@@ -41,6 +41,7 @@ fun MoreActionsSheet(
     currentBackgroundArgb: Long,
     onDismiss: () -> Unit,
     onPhoto: () -> Unit,
+    onOverlayImage: () -> Unit,
     onRemovePhoto: () -> Unit,
     onSave: () -> Unit,
     onBackgroundColor: (Long) -> Unit
@@ -67,13 +68,18 @@ fun MoreActionsSheet(
 
             ActionRow(
                 icon = Icons.Default.Image,
-                title = "Foto",
+                title = "Foto de fondo",
                 onClick = onPhoto
+            )
+            ActionRow(
+                icon = Icons.Default.Image,
+                title = "Imagen encima del dibujo",
+                onClick = onOverlayImage
             )
             if (hasPhoto) {
                 ActionRow(
                     icon = Icons.Default.Delete,
-                    title = "Quitar foto",
+                    title = "Quitar foto de fondo",
                     onClick = onRemovePhoto
                 )
             }

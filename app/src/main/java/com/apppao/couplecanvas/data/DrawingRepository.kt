@@ -128,15 +128,21 @@ class DrawingRepository(private val context: Context) {
                     it.tool != "day_marker"
             }
             .forEach { stroke ->
-                if (stroke.tool == "fill") {
-                    val point = stroke.points.firstOrNull()
-                    if (point != null) {
-                        val targetX = (offsetX + point.x * scale).toInt()
-                        val targetY = (offsetY + point.y * scale).toInt()
-                        floodFill(bitmap, targetX, targetY, stroke.colorArgb.toInt(), 16)
+                when {
+                    stroke.tool == "fill" -> {
+                        val point = stroke.points.firstOrNull()
+                        if (point != null) {
+                            val targetX = (offsetX + point.x * scale).toInt()
+                            val targetY = (offsetY + point.y * scale).toInt()
+                            floodFill(bitmap, targetX, targetY, stroke.colorArgb.toInt(), 16)
+                        }
                     }
-                } else {
-                    drawStroke(canvas, paint, stroke, backgroundColor)
+
+                    stroke.tool == "image" -> {
+                        drawBackground(canvas, stroke, sourceWidth, sourceHeight)
+                    }
+
+                    else -> drawStroke(canvas, paint, stroke, backgroundColor)
                 }
             }
 
@@ -225,19 +231,25 @@ class DrawingRepository(private val context: Context) {
                     it.tool != "day_marker"
             }
             .forEach { stroke ->
-                if (stroke.tool == "fill") {
-                    val point = stroke.points.firstOrNull()
-                    if (point != null) {
-                        floodFill(
-                            bitmap,
-                            ((point.x - bounds.left) * scale).roundToInt(),
-                            ((point.y - bounds.top) * scale).roundToInt(),
-                            stroke.colorArgb.toInt(),
-                            16
-                        )
+                when {
+                    stroke.tool == "fill" -> {
+                        val point = stroke.points.firstOrNull()
+                        if (point != null) {
+                            floodFill(
+                                bitmap,
+                                ((point.x - bounds.left) * scale).roundToInt(),
+                                ((point.y - bounds.top) * scale).roundToInt(),
+                                stroke.colorArgb.toInt(),
+                                16
+                            )
+                        }
                     }
-                } else {
-                    drawStroke(canvas, paint, stroke, backgroundColor)
+
+                    stroke.tool == "image" -> {
+                        drawBackground(canvas, stroke, sourceWidth, sourceHeight)
+                    }
+
+                    else -> drawStroke(canvas, paint, stroke, backgroundColor)
                 }
             }
 
@@ -248,6 +260,55 @@ class DrawingRepository(private val context: Context) {
             sourceTop = bounds.top,
             scale = scale
         )
+    }
+
+    /**
+     * Dibuja solo los trazos que van por encima del fondo, con transparencia.
+     * Se usa durante la colocación de una foto para ver el dibujo encima de ella.
+     */
+    fun renderForegroundToBitmap(drawing: Drawing, width: Int, height: Int): Bitmap {
+        val safeWidth = width.coerceAtLeast(1)
+        val safeHeight = height.coerceAtLeast(1)
+        val bitmap = Bitmap.createBitmap(safeWidth, safeHeight, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+
+        val sourceWidth = if (drawing.canvasWidth > 0) drawing.canvasWidth else safeWidth
+        val sourceHeight = if (drawing.canvasHeight > 0) drawing.canvasHeight else safeHeight
+        val scale = min(
+            safeWidth.toFloat() / sourceWidth.coerceAtLeast(1),
+            safeHeight.toFloat() / sourceHeight.coerceAtLeast(1)
+        )
+        val offsetX = (safeWidth - sourceWidth * scale) / 2f
+        val offsetY = (safeHeight - sourceHeight * scale) / 2f
+
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        val backgroundColor = backgroundColorOf(drawing)
+
+        canvas.save()
+        canvas.translate(offsetX, offsetY)
+        canvas.scale(scale, scale)
+
+        drawing.strokes
+            .filter {
+                it.tool != "background" &&
+                    it.tool != "background_color" &&
+                    it.tool != "day_marker" &&
+                    it.tool != "fill"
+            }
+            .forEach { stroke ->
+                if (stroke.tool == "image") {
+                    drawBackground(canvas, stroke, sourceWidth, sourceHeight)
+                } else {
+                    drawStroke(canvas, paint, stroke, backgroundColor)
+                }
+            }
+
+        canvas.restore()
+        return bitmap
     }
 
     private fun contentBounds(
@@ -262,7 +323,7 @@ class DrawingRepository(private val context: Context) {
 
         drawing.strokes.forEach { stroke ->
             when (stroke.tool) {
-                "background" -> {
+                "background", "image" -> {
                     val imageBounds = backgroundBounds(stroke, sourceWidth, sourceHeight)
                     if (imageBounds != null) {
                         left = min(left, imageBounds.left)
