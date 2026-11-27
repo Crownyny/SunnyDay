@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import com.apppao.couplecanvas.PaoViewModel
 import com.apppao.couplecanvas.data.DrawingRepository
 import com.apppao.couplecanvas.data.GallerySaver
 import com.apppao.couplecanvas.data.HistoryEntry
@@ -64,15 +65,21 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 @Composable
-fun HistoryScreen(onBack: () -> Unit) {
+fun HistoryScreen(vm: PaoViewModel, onBack: () -> Unit) {
     val context = LocalContext.current
     var entries by remember { mutableStateOf<List<HistoryEntry>>(emptyList()) }
     var selected by remember { mutableStateOf<HistoryEntry?>(null) }
+    var loading by remember { mutableStateOf(true) }
 
     LaunchedEffect(Unit) {
         entries = withContext(Dispatchers.IO) {
             HistoryRepository(context, DrawingRepository(context)).list()
         }
+        vm.refreshHistory()
+        entries = withContext(Dispatchers.IO) {
+            HistoryRepository(context, DrawingRepository(context)).list()
+        }
+        loading = false
     }
 
     Column(
@@ -98,11 +105,25 @@ fun HistoryScreen(onBack: () -> Unit) {
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = "Todavía no hay dibujos guardados.\nCada día se guardará aquí el dibujo anterior.",
-                    textAlign = TextAlign.Center,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (loading) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(28.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "Sincronizando historial…",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "Todavía no hay dibujos guardados.\nCada día se guardará aquí el dibujo anterior.",
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         } else {
             LazyVerticalGrid(

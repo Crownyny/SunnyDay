@@ -35,7 +35,7 @@ class KeepAliveService : Service() {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_sunny)
             .setContentTitle("SunnyDay")
-            .setContentText("Conexión en segundo plano activa")
+            .setContentText("Activo en segundo plano · historial automático")
             .setContentIntent(pendingIntent)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -52,7 +52,7 @@ class KeepAliveService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
 
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     override fun onDestroy() {

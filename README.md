@@ -2,7 +2,7 @@
 
 App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo en tiempo real con tu pareja.
 
-## Estado actual (v0.11.4)
+## Estado actual (v0.12.0)
 
 - **Nombre SunnyDay** e **icono del sol** (Icon.png adaptativo).
 - **Título con mensajes de la pareja**: rota sola cada 25 s y cambia al tocarlo. En tu inicio solo aparecen los mensajes de la otra persona; los tuyos se gestionan en «Mensajes».
@@ -13,8 +13,8 @@ App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo
 - **Color de fondo del lienzo** (6 tonos suaves).
 - **Cargar una foto** como fondo: se puede **arrastrar y pellizcar** para colocarla antes de confirmar (se sincroniza y se puede quitar).
 - **Reinicio diario:** al cambiar el día se archiva el dibujo anterior y el lienzo empieza limpio. Cada teléfono archiva su copia antes de aceptar el reinicio del otro, así el historial no se pierde porque el otro teléfono reinicie primero.
-- **Historial de dibujos:** cuadrícula por día con visor y opción de guardar en galería.
-- **Conexión en segundo plano:** interruptor en «Pareja» con notificación fija; acceso directo a la optimización de batería.
+- **Historial de dibujos:** cuadrícula por día con visor y opción de guardar en galería. **Ahora se guarda en Supabase**, así que los dos teléfonos ven los mismos días y no se pierde si uno reinicia la sala.
+- **Segundo plano:** el servicio de conexión arranca activo por defecto, sobrevive al cerrar la tarea, se reinicia con el teléfono y un worker sube el historial cada 15 minutos aunque la app esté cerrada.
 - **Tablero consistente:** proporción fija 3:4 en todos los dispositivos.
 - **Mover todo el contenido:** arrastra para explorar también los trazos que quedaron fuera del tablero y pellizca para zoom 1×–5×. Toca «Mover» otra vez para centrar.
 - **Recorte para el fondo:** elige con arrastre/zoom la zona exacta que se verá como fondo, sin barras negras; se aplica a inicio, bloqueo o ambos.
@@ -37,7 +37,18 @@ App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo
 
 El esquema crea la tabla `pao_strokes` con RLS activado y sin políticas directas: el cliente solo accede mediante las funciones `pao_get_strokes`, `pao_add_stroke`, `pao_delete_stroke` y `pao_clear_room`.
 
-También crea `pao_messages` para los mensajes de título compartidos. Las funciones de editar y borrar exigen `p_author`, así que la base solo modifica el mensaje del autor que lo pide. Si ya ejecutaste una versión anterior del esquema, vuelve a ejecutar el archivo completo: es idempotente, elimina las firmas antiguas y termina con `notify pgrst, 'reload schema'` para que el cambio surta efecto de inmediato.
+También crea `pao_messages` para los mensajes de título compartidos. Las funciones de editar y borrar exigen `p_author`, así que la base solo modifica el mensaje del autor que lo pide.
+
+Y crea `pao_history` para el historial diario compartido: guarda los trazos de cada día (`pao_get_history` / `pao_save_history`) y una lista ligera de días (`pao_get_history_days`). Al abrir el historial, cada teléfono sube los días que solo tenga en local y descarga los del otro.
+
+Si ya ejecutaste una versión anterior del esquema, vuelve a ejecutar el archivo completo: es idempotente, elimina las firmas antiguas y termina con `notify pgrst, 'reload schema'` para que el cambio surta efecto de inmediato.
+
+## Historial en la nube
+
+- El historial se guarda en Supabase por sala; los dos teléfonos ven los mismos días.
+- Si un teléfono reinicia la sala primero, el otro archiva su copia local antes de aceptar el reinicio.
+- Un worker cada 15 minutos sube el historial pendiente aunque la app esté cerrada.
+- Los historiales antiguos que solo tengan PNG se suben como imagen para poder recuperarlos en el otro teléfono.
 
 ## Mensajes e identidad
 

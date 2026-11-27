@@ -171,5 +171,69 @@ grant execute on function public.pao_add_message(text, text, text, text, bigint,
 grant execute on function public.pao_update_message(text, text, text, text, bigint) to anon, authenticated;
 grant execute on function public.pao_delete_message(text, text, text) to anon, authenticated;
 
+-- Historial diario compartido: se guardan los trazos de cada día y se
+-- renderizan en cada teléfono, así no se pierde si el otro reinicia la sala.
+create table if not exists public.pao_history (
+    room text not null,
+    day text not null,
+    author text not null,
+    payload jsonb not null,
+    created_at bigint not null,
+    primary key (room, day)
+);
+
+alter table public.pao_history enable row level security;
+
+create or replace function public.pao_get_history(p_room text)
+returns setof jsonb
+language sql
+security definer
+set search_path = public
+as $$
+    select jsonb_build_object(
+        'day', day,
+        'author', author,
+        'payload', payload,
+        'createdAt', created_at
+    )
+    from public.pao_history
+    where room = p_room
+    order by day desc;
+$$;
+
+create or replace function public.pao_save_history(
+    p_room text,
+    p_day text,
+    p_author text,
+    p_payload jsonb,
+    p_created_at bigint
+)
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+    insert into public.pao_history (room, day, author, payload, created_at)
+    values (p_room, p_day, p_author, p_payload, p_created_at)
+    on conflict (room, day) do nothing;
+$$;
+
+create or replace function public.pao_get_history_days(p_room text)
+returns setof text
+language sql
+security definer
+set search_path = public
+as $$
+    select day from public.pao_history where room = p_room order by day desc;
+$$;
+
+revoke all on function public.pao_get_history(text) from public;
+revoke all on function public.pao_get_history_days(text) from public;
+revoke all on function public.pao_save_history(text, text, text, jsonb, bigint) from public;
+
+grant execute on function public.pao_get_history(text) to anon, authenticated;
+grant execute on function public.pao_get_history_days(text) to anon, authenticated;
+grant execute on function public.pao_save_history(text, text, text, jsonb, bigint) to anon, authenticated;
+
 -- Hace que PostgREST vea de inmediato las firmas nuevas.
 notify pgrst, 'reload schema';

@@ -19,6 +19,7 @@ import com.apppao.couplecanvas.data.HistoryRepository
 import com.apppao.couplecanvas.data.WallpaperCrop
 import com.apppao.couplecanvas.data.notifyDrawingUpdated
 import com.apppao.couplecanvas.model.Drawing
+import com.apppao.couplecanvas.model.HistoryRecord
 import com.apppao.couplecanvas.model.Stroke
 import com.apppao.couplecanvas.model.TitleMessage
 import com.apppao.couplecanvas.service.KeepAliveService
@@ -154,7 +155,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     var wallpaperCrop by mutableStateOf(WallpaperCrop.load(application))
         private set
 
-    var keepAlive by mutableStateOf(preferences.getBoolean("keep_alive", false))
+    var keepAlive by mutableStateOf(preferences.getBoolean("keep_alive", true))
         private set
 
     var titleMessages by mutableStateOf<List<TitleMessage>>(emptyList())
@@ -833,6 +834,50 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
                     }
             }
         }
+        uploadHistory(day, snapshot)
+    }
+
+    private fun uploadHistory(day: String, drawing: Drawing) {
+        val api = ensureMessageApi() ?: return
+        val author = authorId
+        val createdAt = System.currentTimeMillis()
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                api.saveHistory(HistoryRecord(day, author, drawing, createdAt))
+            }.onFailure {
+                Log.w("PaoHistory", "No se pudo subir el historial de $day", it)
+            }
+        }
+    }
+
+    /** Trae el historial de la nube y sube el que solo esté en este teléfono. */
+    suspend fun refreshHistory() {
+        val api = ensureMessageApi() ?: return
+        val remote = runCatching { api.fetchHistory() }
+            .onFailure { Log.w("PaoHistory", "No se pudo cargar el historial remoto", it) }
+            .getOrNull()
+            ?: return
+
+        withContext(Dispatchers.IO) {
+            remote.forEach { record ->
+                runCatching { historyRepository.import(record.day, record.payload) }
+                    .onFailure {
+                        Log.w("PaoHistory", "No se pudo importar el historial de ${record.day}", it)
+                    }
+            }
+        }
+
+        val remoteDays = remote.map { it.day }.toSet()
+        val local = withContext(Dispatchers.IO) { historyRepository.localDrawings() }
+        val author = authorId
+        local.filter { (day, _) -> day !in remoteDays }
+            .forEach { (day, drawing) ->
+                runCatching {
+                    api.saveHistory(HistoryRecord(day, author, drawing, System.currentTimeMillis()))
+                }.onFailure {
+                    Log.w("PaoHistory", "No se pudo subir el historial de $day", it)
+                }
+            }
     }
 
     private fun appendDayMarker(day: String) {
@@ -863,8 +908,6 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         syncManager.disconnect()
-        val app = getApplication<Application>()
-        app.stopService(Intent(app, KeepAliveService::class.java))
         super.onCleared()
     }
 
