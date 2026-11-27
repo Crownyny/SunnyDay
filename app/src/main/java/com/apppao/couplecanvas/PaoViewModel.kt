@@ -531,17 +531,22 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         applyWallpaper(target, onDone)
     }
 
+    /** Guarda el recorte elegido para cualquier fondo, sin aplicar uno estático. */
+    fun saveWallpaperCrop(crop: WallpaperCrop) {
+        val safe = crop.safe()
+        val app = getApplication<Application>()
+        wallpaperCrop = safe
+        WallpaperCrop.save(app, safe)
+        notifyDrawingUpdated(app)
+    }
+
     /** Guarda el recorte elegido y lo aplica como fondo. */
     fun setAsWallpaper(
         target: WallpaperTarget,
         crop: WallpaperCrop,
         onDone: (Boolean) -> Unit
     ) {
-        val safe = crop.safe()
-        val app = getApplication<Application>()
-        wallpaperCrop = safe
-        WallpaperCrop.save(app, safe)
-        notifyDrawingUpdated(app)
+        saveWallpaperCrop(crop)
         setAsWallpaper(target, onDone)
     }
 

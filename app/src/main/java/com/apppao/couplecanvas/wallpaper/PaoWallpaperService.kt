@@ -86,13 +86,39 @@ class PaoWallpaperService : WallpaperService() {
                 val drawing = bitmap ?: return
                 val crop = WallpaperCrop.load(this@PaoWallpaperService)
                 if (crop != null) {
+                    // La superficie del fondo animado puede ser más ancha o
+                    // cuadrada que la pantalla. El recorte se calcula con la
+                    // proporción real de la pantalla y se centra en la superficie.
+                    val metrics = resources.displayMetrics
+                    val screenWidth = metrics.widthPixels.coerceAtLeast(1)
+                    val screenHeight = metrics.heightPixels.coerceAtLeast(1)
                     val source = WallpaperCrop.sourceRect(
                         drawing.width,
                         drawing.height,
-                        surfaceCanvas.width,
-                        surfaceCanvas.height,
+                        screenWidth,
+                        screenHeight,
                         crop
                     )
+                    val destinationHeight = surfaceCanvas.height.toFloat()
+                    val destinationWidth =
+                        destinationHeight * screenWidth / screenHeight
+                    val fitScale = min(
+                        1f,
+                        surfaceCanvas.width / destinationWidth.coerceAtLeast(1f)
+                    )
+                    val fittedWidth = destinationWidth * fitScale
+                    val fittedHeight = destinationHeight * fitScale
+                    val left = (surfaceCanvas.width - fittedWidth) / 2f
+                    val top = (surfaceCanvas.height - fittedHeight) / 2f
+                    val destination = RectF(
+                        left,
+                        top,
+                        left + fittedWidth,
+                        top + fittedHeight
+                    )
+
+                    surfaceCanvas.save()
+                    surfaceCanvas.clipRect(destination)
                     surfaceCanvas.drawBitmap(
                         drawing,
                         Rect(
@@ -101,14 +127,10 @@ class PaoWallpaperService : WallpaperService() {
                             source.right.toInt(),
                             source.bottom.toInt()
                         ),
-                        RectF(
-                            0f,
-                            0f,
-                            surfaceCanvas.width.toFloat(),
-                            surfaceCanvas.height.toFloat()
-                        ),
+                        destination,
                         paint
                     )
+                    surfaceCanvas.restore()
                     return
                 }
 

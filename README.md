@@ -2,7 +2,7 @@
 
 App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo en tiempo real con tu pareja.
 
-## Estado actual (v0.11.3)
+## Estado actual (v0.11.4)
 
 - **Nombre SunnyDay** e **icono del sol** (Icon.png adaptativo).
 - **Título con mensajes de la pareja**: rota sola cada 25 s y cambia al tocarlo. En tu inicio solo aparecen los mensajes de la otra persona; los tuyos se gestionan en «Mensajes».
@@ -49,7 +49,8 @@ También crea `pao_messages` para los mensajes de título compartidos. Las funci
 ## Mover y recortar
 
 - **Mover** no mueve una foto plana: renderiza todo el contenido del dibujo, incluidos los trazos que quedaron fuera del tablero 3:4. Arrastra para descubrirlos y pellizca para acercarte.
-- **Fondo → Recortar zona del dibujo** abre una vista con la proporción exacta de la pantalla. Arrastra y pellizca hasta encuadrar lo que quieres y elige inicio, bloqueo o ambos. El recorte se guarda y lo respetan el fondo automático y el animado.
+- **Fondo → Mover y recortar** abre una vista con la proporción exacta de la pantalla. Arrastra y pellizca hasta encuadrar lo que quieres y elige inicio, bloqueo o ambos. El recorte se guarda y lo respetan el fondo automático y el animado.
+- Para el **fondo animado**: ajusta el recorte y pulsa **«Usar este recorte en el fondo animado»**. El servicio usa la proporción real de la pantalla aunque la superficie del fondo animado sea más ancha o cuadrada.
 
 ## Cómo usar la sincronización
 

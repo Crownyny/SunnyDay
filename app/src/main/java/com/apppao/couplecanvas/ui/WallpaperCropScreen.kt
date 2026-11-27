@@ -1,5 +1,8 @@
 package com.apppao.couplecanvas.ui
 
+import android.app.WallpaperManager
+import android.content.ComponentName
+import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -51,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import com.apppao.couplecanvas.PaoViewModel
 import com.apppao.couplecanvas.WallpaperTarget
 import com.apppao.couplecanvas.data.WallpaperCrop
+import com.apppao.couplecanvas.wallpaper.PaoWallpaperService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.min
@@ -253,20 +257,61 @@ fun WallpaperCropScreen(vm: PaoViewModel, onBack: () -> Unit) {
                 }
             }
 
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = {
+                    vm.saveWallpaperCrop(
+                        WallpaperCrop(zoom = zoom, centerX = centerX, centerY = centerY)
+                    )
+                    val intent = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
+                        putExtra(
+                            WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
+                            ComponentName(context, PaoWallpaperService::class.java)
+                        )
+                    }
+                    runCatching { context.startActivity(intent) }
+                        .onFailure {
+                            Toast.makeText(
+                                context,
+                                "Abre Ajustes → Fondo de pantalla → Fondos animados → SunnyDay",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                },
+                enabled = !applying,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Text("Usar este recorte en el fondo animado")
+            }
+            Text(
+                text = "El recorte se guarda para el fondo animado; elige SunnyDay en la lista.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp, bottom = 4.dp)
+            )
+
             if (vm.wallpaperCrop != null) {
                 TextButton(
                     onClick = {
                         vm.clearWallpaperCrop()
-                        Toast.makeText(
-                            context,
-                            "Se usará el dibujo completo",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        onBack()
+                        vm.setAsWallpaper(vm.wallpaperTarget) { ok ->
+                            Toast.makeText(
+                                context,
+                                if (ok) {
+                                    "Fondo completo aplicado"
+                                } else {
+                                    "No se pudo aplicar el fondo"
+                                },
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            if (ok) onBack()
+                        }
                     },
+                    enabled = !applying,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Quitar recorte y usar el dibujo completo")
+                    Text("Quitar recorte y aplicar el dibujo completo")
                 }
             }
         }
