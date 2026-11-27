@@ -7,6 +7,7 @@ import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +43,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,10 +51,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -89,6 +94,8 @@ fun HomeScreen(
 ) {
     val context = LocalContext.current
     var preview by remember { mutableStateOf<ImageBitmap?>(null) }
+    var previewScale by remember { mutableFloatStateOf(1f) }
+    var previewOffset by remember { mutableStateOf(Offset.Zero) }
     var showWallpaperDialog by remember { mutableStateOf(false) }
 
     val phrases = remember(vm.titleMessages, vm.authorId) {
@@ -223,7 +230,21 @@ fun HomeScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(8.dp),
+                    .padding(8.dp)
+                    .pointerInput(Unit) {
+                        detectTransformGestures { centroid, pan, zoom, _ ->
+                            val oldScale = previewScale
+                            val newScale = (oldScale * zoom).coerceIn(1f, 4f)
+                            val factor = newScale / oldScale
+                            var newOffset =
+                                centroid - (centroid - previewOffset) * factor + pan
+                            if (newScale <= 1f && oldScale > 1.01f) {
+                                newOffset = Offset.Zero
+                            }
+                            previewOffset = newOffset
+                            previewScale = newScale
+                        }
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 val bitmap = preview
@@ -233,9 +254,35 @@ fun HomeScreen(
                         contentDescription = "Último dibujo",
                         modifier = Modifier
                             .fillMaxSize()
-                            .clip(RoundedCornerShape(18.dp)),
+                            .clip(RoundedCornerShape(18.dp))
+                            .graphicsLayer {
+                                scaleX = previewScale
+                                scaleY = previewScale
+                                translationX = previewOffset.x
+                                translationY = previewOffset.y
+                            },
                         contentScale = ContentScale.Fit
                     )
+
+                    if (previewScale > 1.01f || previewOffset != Offset.Zero) {
+                        Text(
+                            text = "Arrastra · Pellizca · Toca aquí para centrar",
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 10.dp)
+                                .background(
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                                    shape = RoundedCornerShape(16.dp)
+                                )
+                                .clickable {
+                                    previewScale = 1f
+                                    previewOffset = Offset.Zero
+                                }
+                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 } else {
                     Text(
                         text = "Todavía no hay dibujos.\n¡Empieza a dibujar!",
