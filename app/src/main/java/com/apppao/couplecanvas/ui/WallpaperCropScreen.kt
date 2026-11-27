@@ -42,8 +42,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -72,6 +72,7 @@ fun WallpaperCropScreen(vm: PaoViewModel, onBack: () -> Unit) {
     val metrics = context.resources.displayMetrics
     val screenWidth = metrics.widthPixels.coerceAtLeast(1)
     val screenHeight = metrics.heightPixels.coerceAtLeast(1)
+    val screenAspect = screenWidth.toFloat() / screenHeight
 
     val initial = vm.wallpaperCrop
     var cropZoom by remember { mutableFloatStateOf(initial?.zoom ?: 1f) }
@@ -85,6 +86,24 @@ fun WallpaperCropScreen(vm: PaoViewModel, onBack: () -> Unit) {
             vm.render(vm.drawing, 720, 960)
         }
         preview = bitmap.asImageBitmap()
+    }
+
+    val setZoom: (Float) -> Unit = { requested ->
+        val newZoom = requested.coerceIn(1f, 6f)
+        val image = preview
+        if (image != null) {
+            val (baseWidth, baseHeight) = WallpaperCrop.baseFractions(
+                image.width,
+                image.height,
+                screenWidth,
+                screenHeight
+            )
+            val widthFraction = baseWidth / newZoom
+            val heightFraction = baseHeight / newZoom
+            centerX = centerX.coerceIn(widthFraction / 2f, 1f - widthFraction / 2f)
+            centerY = centerY.coerceIn(heightFraction / 2f, 1f - heightFraction / 2f)
+        }
+        cropZoom = newZoom
     }
 
     val apply: (WallpaperTarget) -> Unit = { target ->
@@ -109,25 +128,7 @@ fun WallpaperCropScreen(vm: PaoViewModel, onBack: () -> Unit) {
         }
     }
 
-    val setZoom: (Float) -> Unit = { requested ->
-        val newZoom = requested.coerceIn(1f, 6f)
-        val image = preview
-        if (image != null) {
-            val (baseWidth, baseHeight) = WallpaperCrop.baseFractions(
-                image.width,
-                image.height,
-                screenWidth,
-                screenHeight
-            )
-            val widthFraction = baseWidth / newZoom
-            val heightFraction = baseHeight / newZoom
-            centerX = centerX.coerceIn(widthFraction / 2f, 1f - widthFraction / 2f)
-            centerY = centerY.coerceIn(heightFraction / 2f, 1f - heightFraction / 2f)
-        }
-        cropZoom = newZoom
-    }
-
-    val dimColor = Color.Black.copy(alpha = 0.48f)
+    val dimColor = Color.Black.copy(alpha = 0.5f)
     val borderColor = MaterialTheme.colorScheme.primary
     val previewBackground = MaterialTheme.colorScheme.surfaceVariant
 
@@ -160,7 +161,7 @@ fun WallpaperCropScreen(vm: PaoViewModel, onBack: () -> Unit) {
         }
 
         Text(
-            text = "Arrastra el recuadro sobre el dibujo para elegir qué se verá. Pellizca o usa el deslizador para hacerlo más pequeño.",
+            text = "El recuadro rosa es la zona que quedará de fondo. Arrastra el dibujo para moverlo y pellizca o usa el deslizador para acercarlo o alejarlo.",
             modifier = Modifier.padding(horizontal = 20.dp),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -185,6 +186,7 @@ fun WallpaperCropScreen(vm: PaoViewModel, onBack: () -> Unit) {
                     Canvas(
                         modifier = Modifier
                             .fillMaxSize()
+                            .clipToBounds()
                             .pointerInput(image, screenWidth, screenHeight) {
                                 detectTransformGestures { _, pan, gestureZoom, _ ->
                                     if (size.width <= 0 || size.height <= 0) {
@@ -197,25 +199,37 @@ fun WallpaperCropScreen(vm: PaoViewModel, onBack: () -> Unit) {
                                         size.height * imageAspect
                                     )
                                     val fitHeight = fitWidth / imageAspect
-                                    if (fitWidth <= 0f || fitHeight <= 0f) {
+                                    val frameHeight = min(fitHeight, fitWidth / screenAspect)
+                                    val frameWidth = frameHeight * screenAspect
+                                    if (frameWidth <= 0f || frameHeight <= 0f) {
                                         return@detectTransformGestures
                                     }
 
                                     val newZoom = (cropZoom * gestureZoom)
                                         .coerceIn(1f, 6f)
-                                    val (baseWidth, baseHeight) = WallpaperCrop.baseFractions(
-                                        image.width,
-                                        image.height,
-                                        screenWidth,
-                                        screenHeight
-                                    )
+                                    val (baseWidth, baseHeight) =
+                                        WallpaperCrop.baseFractions(
+                                            image.width,
+                                            image.height,
+                                            screenWidth,
+                                            screenHeight
+                                        )
                                     val widthFraction = baseWidth / newZoom
                                     val heightFraction = baseHeight / newZoom
 
-                                    centerX = (centerX + pan.x / fitWidth)
-                                        .coerceIn(widthFraction / 2f, 1f - widthFraction / 2f)
-                                    centerY = (centerY + pan.y / fitHeight)
-                                        .coerceIn(heightFraction / 2f, 1f - heightFraction / 2f)
+                                    val deltaX = pan.x / frameWidth * widthFraction
+                                    val deltaY = pan.y / frameHeight * heightFraction
+
+                                    centerX = (centerX - deltaX)
+                                        .coerceIn(
+                                            widthFraction / 2f,
+                                            1f - widthFraction / 2f
+                                        )
+                                    centerY = (centerY - deltaY)
+                                        .coerceIn(
+                                            heightFraction / 2f,
+                                            1f - heightFraction / 2f
+                                        )
                                     cropZoom = newZoom
                                 }
                             }
@@ -223,18 +237,15 @@ fun WallpaperCropScreen(vm: PaoViewModel, onBack: () -> Unit) {
                         val aspect = image.width.toFloat() / image.height.coerceAtLeast(1)
                         val fitWidth = min(size.width, size.height * aspect)
                         val fitHeight = fitWidth / aspect
-                        val left = (size.width - fitWidth) / 2f
-                        val top = (size.height - fitHeight) / 2f
-
-                        drawRect(previewBackground)
-                        drawImage(
-                            image = image,
-                            dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
-                            dstSize = IntSize(
-                                fitWidth.roundToInt().coerceAtLeast(1),
-                                fitHeight.roundToInt().coerceAtLeast(1)
-                            ),
-                            filterQuality = FilterQuality.High
+                        val frameHeight = min(fitHeight, fitWidth / screenAspect)
+                        val frameWidth = frameHeight * screenAspect
+                        val frameLeft = (size.width - frameWidth) / 2f
+                        val frameTop = (size.height - frameHeight) / 2f
+                        val frameRect = androidx.compose.ui.geometry.Rect(
+                            frameLeft,
+                            frameTop,
+                            frameLeft + frameWidth,
+                            frameTop + frameHeight
                         )
 
                         val crop = WallpaperCrop(
@@ -249,48 +260,66 @@ fun WallpaperCropScreen(vm: PaoViewModel, onBack: () -> Unit) {
                             screenHeight,
                             crop
                         )
-                        val imageScale = fitWidth / image.width
-                        val rect = Rect(
-                            left + source.left * imageScale,
-                            top + source.top * imageScale,
-                            left + source.right * imageScale,
-                            top + source.bottom * imageScale
+                        val scale = frameWidth / source.width()
+                        val drawLeft = frameLeft - source.left * scale
+                        val drawTop = frameTop - source.top * scale
+                        val drawWidth = image.width * scale
+                        val drawHeight = image.height * scale
+
+                        drawRect(previewBackground)
+
+                        drawRect(
+                            color = Color.White,
+                            topLeft = Offset(drawLeft, drawTop),
+                            size = Size(drawWidth, drawHeight)
+                        )
+                        drawImage(
+                            image = image,
+                            dstOffset = IntOffset(
+                                drawLeft.roundToInt(),
+                                drawTop.roundToInt()
+                            ),
+                            dstSize = IntSize(
+                                drawWidth.roundToInt().coerceAtLeast(1),
+                                drawHeight.roundToInt().coerceAtLeast(1)
+                            ),
+                            filterQuality = FilterQuality.High
                         )
 
-                        // Oscurece lo que queda fuera del recuadro.
-                        if (rect.top > top) {
+                        // Oscurece todo lo que queda fuera del recuadro fijo.
+                        if (frameRect.top > 0f) {
                             drawRect(
                                 color = dimColor,
-                                topLeft = Offset(left, top),
-                                size = Size(fitWidth, rect.top - top)
+                                topLeft = Offset(0f, 0f),
+                                size = Size(size.width, frameRect.top)
                             )
                         }
-                        if (rect.bottom < top + fitHeight) {
+                        if (frameRect.bottom < size.height) {
                             drawRect(
                                 color = dimColor,
-                                topLeft = Offset(left, rect.bottom),
-                                size = Size(fitWidth, top + fitHeight - rect.bottom)
+                                topLeft = Offset(0f, frameRect.bottom),
+                                size = Size(size.width, size.height - frameRect.bottom)
                             )
                         }
-                        if (rect.left > left) {
+                        if (frameRect.left > 0f) {
                             drawRect(
                                 color = dimColor,
-                                topLeft = Offset(left, rect.top),
-                                size = Size(rect.left - left, rect.height)
+                                topLeft = Offset(0f, frameRect.top),
+                                size = Size(frameRect.left, frameRect.height)
                             )
                         }
-                        if (rect.right < left + fitWidth) {
+                        if (frameRect.right < size.width) {
                             drawRect(
                                 color = dimColor,
-                                topLeft = Offset(rect.right, rect.top),
-                                size = Size(left + fitWidth - rect.right, rect.height)
+                                topLeft = Offset(frameRect.right, frameRect.top),
+                                size = Size(size.width - frameRect.right, frameRect.height)
                             )
                         }
 
                         drawRect(
                             color = borderColor,
-                            topLeft = Offset(rect.left, rect.top),
-                            size = Size(rect.width, rect.height),
+                            topLeft = Offset(frameRect.left, frameRect.top),
+                            size = Size(frameRect.width, frameRect.height),
                             style = StrokeStyle(width = 3.dp.toPx())
                         )
                     }
@@ -301,14 +330,21 @@ fun WallpaperCropScreen(vm: PaoViewModel, onBack: () -> Unit) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Text(
+                text = "Tablero",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.width(72.dp)
+            )
             IconButton(
                 onClick = { setZoom(cropZoom / 1.25f) },
-                enabled = cropZoom > 1f
+                enabled = cropZoom > 1f,
+                modifier = Modifier.size(36.dp)
             ) {
-                Icon(Icons.Default.Remove, contentDescription = "Alejar")
+                Icon(Icons.Default.Remove, contentDescription = "Alejar tablero")
             }
             Slider(
                 value = cropZoom,
@@ -318,14 +354,16 @@ fun WallpaperCropScreen(vm: PaoViewModel, onBack: () -> Unit) {
             )
             IconButton(
                 onClick = { setZoom(cropZoom * 1.25f) },
-                enabled = cropZoom < 6f
+                enabled = cropZoom < 6f,
+                modifier = Modifier.size(36.dp)
             ) {
-                Icon(Icons.Default.Add, contentDescription = "Acercar")
+                Icon(Icons.Default.Add, contentDescription = "Acercar tablero")
             }
             Text(
                 text = "${(cropZoom * 100).roundToInt()} %",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold
+                style = MaterialTheme.typography.labelSmall,
+                textAlign = TextAlign.End,
+                modifier = Modifier.width(48.dp)
             )
         }
 
@@ -429,6 +467,6 @@ fun WallpaperCropScreen(vm: PaoViewModel, onBack: () -> Unit) {
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
     }
 }
