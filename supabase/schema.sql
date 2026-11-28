@@ -65,15 +65,54 @@ as $$
     where room = p_room;
 $$;
 
+-- Reinicio diario atómico: solo el primer teléfono que lo pide limpia la
+-- sala; el segundo ya encuentra el marcador del día y no borra nada.
+create or replace function public.pao_start_day(p_room text, p_marker jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+    v_day text := p_marker->>'dayKey';
+    v_id text := p_marker->>'id';
+    v_sender text := coalesce(p_marker->>'sender', '');
+    v_created bigint := coalesce((p_marker->>'createdAt')::bigint, 0);
+begin
+    if v_day is null or v_id is null then
+        return;
+    end if;
+
+    perform pg_advisory_xact_lock(hashtext('pao-day-' || p_room)::bigint);
+
+    if exists (
+        select 1
+        from public.pao_strokes
+        where room = p_room
+          and payload->>'tool' = 'day_marker'
+          and payload->>'dayKey' = v_day
+    ) then
+        return;
+    end if;
+
+    delete from public.pao_strokes where room = p_room;
+    insert into public.pao_strokes (id, room, sender, payload, created_at)
+    values (v_id, p_room, v_sender, p_marker, v_created)
+    on conflict (id) do nothing;
+end;
+$$;
+
 revoke all on function public.pao_get_strokes(text) from public;
 revoke all on function public.pao_add_stroke(text, text, text, jsonb, bigint) from public;
 revoke all on function public.pao_delete_stroke(text, text) from public;
 revoke all on function public.pao_clear_room(text) from public;
+revoke all on function public.pao_start_day(text, jsonb) from public;
 
 grant execute on function public.pao_get_strokes(text) to anon, authenticated;
 grant execute on function public.pao_add_stroke(text, text, text, jsonb, bigint) to anon, authenticated;
 grant execute on function public.pao_delete_stroke(text, text) to anon, authenticated;
 grant execute on function public.pao_clear_room(text) to anon, authenticated;
+grant execute on function public.pao_start_day(text, jsonb) to anon, authenticated;
 
 -- Mensajes de título compartidos
 create table if not exists public.pao_messages (

@@ -7,6 +7,7 @@ import com.apppao.couplecanvas.model.Stroke
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 
 class SyncManager(
@@ -26,12 +27,86 @@ class SyncManager(
         fun onStatus(status: SyncStatus)
     }
 
+    private sealed interface WriteRequest {
+        data class Add(
+            val api: SupabaseApi,
+            val stroke: Stroke,
+            val onResult: ((Boolean) -> Unit)?
+        ) : WriteRequest
+
+        data class Delete(val api: SupabaseApi, val id: String) : WriteRequest
+        data class Clear(val api: SupabaseApi) : WriteRequest
+        data class StartDay(
+            val api: SupabaseApi,
+            val marker: Stroke,
+            val onResult: ((Boolean) -> Unit)?
+        ) : WriteRequest
+    }
+
     private val main = Handler(Looper.getMainLooper())
     private var api: SupabaseApi? = null
     private var realtime: SupabaseRealtime? = null
     private var room: String? = null
     private var historyJob: Job? = null
     private var hasConnected = false
+
+    // Un solo escritor en orden: evita que un "limpiar" pise un trazo recién
+    // escrito o que un trazo viejo llegue después del reinicio diario.
+    private val writes = Channel<WriteRequest>(Channel.UNLIMITED)
+
+    init {
+        scope.launch(Dispatchers.IO) {
+            for (request in writes) {
+                when (request) {
+                    is WriteRequest.Add -> {
+                        val ok = runCatching { request.api.addStroke(request.stroke) }
+                            .onFailure {
+                                Log.w("PaoSync", "No se pudo guardar el trazo", it)
+                            }
+                            .isSuccess
+                        request.onResult?.let { callback ->
+                            main.post { callback(ok) }
+                        }
+                    }
+
+                    is WriteRequest.Delete -> {
+                        runCatching { request.api.deleteStroke(request.id) }
+                            .onFailure {
+                                Log.w("PaoSync", "No se pudo borrar el trazo", it)
+                            }
+                    }
+
+                    is WriteRequest.Clear -> {
+                        runCatching { request.api.clearRoom() }
+                            .onFailure {
+                                Log.w("PaoSync", "No se pudo limpiar la sala", it)
+                            }
+                    }
+
+                    is WriteRequest.StartDay -> {
+                        val ok = runCatching { request.api.startDay(request.marker) }
+                            .onFailure {
+                                Log.w("PaoSync", "No se pudo iniciar el día", it)
+                            }
+                            .isSuccess
+                        if (ok) {
+                            // El marcador se avisa al otro teléfono solo cuando
+                            // Supabase ya limpió la sala; así no sube trazos
+                            // nuevos antes de la limpieza.
+                            main.post {
+                                realtime?.send(
+                                    SyncMessage(type = "stroke", stroke = request.marker)
+                                )
+                            }
+                        }
+                        request.onResult?.let { callback ->
+                            main.post { callback(ok) }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     fun connect(roomCode: String) {
         val normalized = roomCode.trim().uppercase()
@@ -91,35 +166,39 @@ class SyncManager(
         main.post { listener.onStatus(SyncStatus.Disconnected) }
     }
 
-    fun sendStroke(stroke: Stroke) {
+    fun sendStroke(stroke: Stroke, onResult: ((Boolean) -> Unit)? = null) {
         realtime?.send(SyncMessage(type = "stroke", stroke = stroke))
-        persistStroke(stroke)
+        persistStroke(stroke, onResult)
     }
 
-    fun persistStroke(stroke: Stroke) {
-        val current = api ?: return
-        scope.launch(Dispatchers.IO) {
-            runCatching { current.addStroke(stroke) }
-                .onFailure { Log.w("PaoSync", "No se pudo guardar el trazo", it) }
+    fun persistStroke(stroke: Stroke, onResult: ((Boolean) -> Unit)? = null) {
+        val current = api
+        if (current == null) {
+            onResult?.let { callback -> main.post { callback(false) } }
+            return
         }
+        writes.trySend(WriteRequest.Add(current, stroke, onResult))
     }
 
     fun sendUndo(strokeId: String) {
         realtime?.send(SyncMessage(type = "undo", strokeId = strokeId))
         val current = api ?: return
-        scope.launch(Dispatchers.IO) {
-            runCatching { current.deleteStroke(strokeId) }
-                .onFailure { Log.w("PaoSync", "No se pudo borrar el trazo", it) }
-        }
+        writes.trySend(WriteRequest.Delete(current, strokeId))
     }
 
     fun sendClear() {
         realtime?.send(SyncMessage(type = "clear"))
         val current = api ?: return
-        scope.launch(Dispatchers.IO) {
-            runCatching { current.clearRoom() }
-                .onFailure { Log.w("PaoSync", "No se pudo limpiar la sala", it) }
+        writes.trySend(WriteRequest.Clear(current))
+    }
+
+    fun startDay(marker: Stroke, onResult: ((Boolean) -> Unit)? = null) {
+        val current = api
+        if (current == null) {
+            onResult?.let { callback -> main.post { callback(false) } }
+            return
         }
+        writes.trySend(WriteRequest.StartDay(current, marker, onResult))
     }
 
     fun sendState(strokes: List<Stroke>, canvasWidth: Int, canvasHeight: Int) {

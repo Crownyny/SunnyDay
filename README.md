@@ -2,7 +2,7 @@
 
 App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo en tiempo real con tu pareja.
 
-## Estado actual (v0.12.7)
+## Estado actual (v0.12.9)
 
 - **Nombre SunnyDay** e **icono del sol** (Icon.png adaptativo).
 - **Título con mensajes de la pareja**: rota sola cada 25 s y cambia al tocarlo. En tu inicio solo aparecen los mensajes de la otra persona; los tuyos se gestionan en «Mensajes».
@@ -24,7 +24,8 @@ App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo
 - **Deshacer y rehacer**.
 - **Guardar el dibujo actual en la galería** (Pictures/SunnyDay).
 - Guardado local automático del dibujo (JSON + PNG).
-- **Sincronización en tiempo real** por salas (Supabase Realtime Broadcast).
+- **Reinicio diario atómico:** `pao_start_day` limpia la sala solo una vez por día; si el otro teléfono ya inició el día, no borra lo que se acaba de escribir. Los trazos dibujados después de medianoche se conservan.
+- **Sincronización en tiempo real** por salas (Supabase Realtime Broadcast). Los trazos se guardan en una cola ordenada y, si falla la red, se reintentan: no se descartan al reconectar. El cambio de día conserva lo dibujado después de medianoche.
 - **Historial en la nube** de los trazos por sala (Supabase REST + Postgres).
 - **Fondo de pantalla con destino**: inicio, bloqueo o ambas.
 - **Fondo automático** (~1 s tras cada cambio) o **fondo animado en tiempo real** que respeta el recorte elegido.

@@ -88,6 +88,16 @@ class SupabaseApi(
         )
     }
 
+    suspend fun startDay(marker: Stroke) {
+        postRpc(
+            "pao_start_day",
+            buildJsonObject {
+                put("p_room", room)
+                put("p_marker", json.encodeToJsonElement(Stroke.serializer(), marker))
+            }
+        )
+    }
+
     suspend fun fetchHistory(): List<HistoryRecord> = withContext(Dispatchers.IO) {
         val body = buildJsonObject { put("p_room", room) }
         val request = requestBuilder("pao_get_history")

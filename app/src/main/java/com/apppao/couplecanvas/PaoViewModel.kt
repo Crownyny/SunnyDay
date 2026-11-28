@@ -172,12 +172,15 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     private var persistJob: Job? = null
     private val persistMutex = Mutex()
     private val archiveMutex = Mutex()
+    private val dayResetMutex = Mutex()
+    private val pendingUploads = mutableSetOf<String>()
     private var historyLoaded = false
     private var seedingDefaults = false
 
     private lateinit var syncManager: SyncManager
 
     init {
+        loadPending(roomCode)
         syncManager = SyncManager(
             scope = viewModelScope,
             projectUrl = BuildConfig.SUPABASE_URL,
@@ -202,6 +205,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
                     syncStatus = status
                     if (status == SyncStatus.Connected) {
                         loadMessages()
+                        retryPendingStrokes()
                     }
                 }
             }
@@ -223,30 +227,43 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun commitStroke(stroke: Stroke, canvasWidth: Int, canvasHeight: Int) {
-        val today = LocalDate.now().toString()
-        val markerDay = drawing.strokes.lastOrNull { it.tool == "day_marker" }?.dayKey
-        if (historyLoaded && markerDay != null && markerDay != today) {
-            ensureToday()
-            return
-        }
-
-        clearRedo()
         val identified = stroke.copy(
             id = UUID.randomUUID().toString(),
             sender = deviceId,
             createdAt = System.currentTimeMillis()
         )
+        val today = LocalDate.now().toString()
+        val markerDay = drawing.strokes.lastOrNull { it.tool == "day_marker" }?.dayKey
+        if (historyLoaded && markerDay != null && markerDay != today) {
+            // Cambio de día: reinicia y después añade el trazo; antes se perdía.
+            viewModelScope.launch {
+                dayResetMutex.withLock {
+                    resetDayIfNeeded()
+                    addStroke(identified, canvasWidth, canvasHeight)
+                }
+            }
+            return
+        }
+        addStroke(identified, canvasWidth, canvasHeight)
+    }
+
+    private fun addStroke(
+        stroke: Stroke,
+        canvasWidth: Int,
+        canvasHeight: Int
+    ) {
+        clearRedo()
         val hasSource = drawing.canvasWidth > 0 &&
             drawing.canvasHeight > 0 &&
             drawing.strokes.any { it.tool != "day_marker" }
 
         drawing = drawing.copy(
-            strokes = drawing.strokes + identified,
+            strokes = drawing.strokes + stroke,
             canvasWidth = if (hasSource) drawing.canvasWidth else canvasWidth,
             canvasHeight = if (hasSource) drawing.canvasHeight else canvasHeight
         )
         persist()
-        syncManager.sendStroke(identified)
+        sendLocalStroke(stroke)
     }
 
     fun undo() {
@@ -257,6 +274,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         redoStack.addLast(target)
         canRedo = true
         persist()
+        clearPending(target.id)
         syncManager.sendUndo(target.id)
     }
 
@@ -267,7 +285,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         )
         canRedo = redoStack.isNotEmpty()
         persist()
-        syncManager.sendStroke(stroke)
+        sendLocalStroke(stroke)
     }
 
     fun clear() {
@@ -282,14 +300,16 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
             strokes = listOfNotNull(marker)
         )
         persist()
+        clearAllPending()
         syncManager.sendClear()
-        marker?.let { syncManager.sendStroke(it) }
+        marker?.let { sendLocalStroke(it) }
     }
 
     fun connectRoom(code: String) {
         val normalized = code.trim().uppercase().take(8)
         roomCode = normalized.ifBlank { null }
         preferences.edit().putString("room_code", roomCode).apply()
+        loadPending(roomCode)
 
         val current = roomCode
         if (current != null) {
@@ -346,6 +366,143 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             runCatching { app.stopService(intent) }
         }
+    }
+
+    private fun pendingKey(room: String): String = "pending_strokes_$room"
+
+    private fun pendingDayKey(room: String): String = "pending_day_reset_$room"
+
+    private fun isPendingDayResetMarker(stroke: Stroke): Boolean {
+        if (stroke.tool != "day_marker") return false
+        val code = roomCode ?: return false
+        return preferences.getString(pendingDayKey(code), null) == stroke.id
+    }
+
+    private fun loadPending(room: String?) {
+        pendingUploads.clear()
+        val code = room?.takeIf { it.isNotBlank() } ?: return
+        pendingUploads += preferences.getStringSet(pendingKey(code), emptySet()) ?: emptySet()
+    }
+
+    private fun savePending() {
+        val code = roomCode?.takeIf { it.isNotBlank() } ?: return
+        preferences.edit()
+            .putStringSet(pendingKey(code), pendingUploads.toSet())
+            .apply()
+    }
+
+    private fun markPending(id: String) {
+        if (roomCode == null) return
+        if (pendingUploads.add(id)) savePending()
+    }
+
+    private fun clearPending(id: String) {
+        if (pendingUploads.remove(id)) savePending()
+    }
+
+    private fun clearAllPending() {
+        if (pendingUploads.isEmpty()) return
+        pendingUploads.clear()
+        savePending()
+    }
+
+    /**
+     * Envía un trazo propio y lo mantiene marcado hasta que Supabase confirma
+     * que lo guardó. Si la red falla, no se descarta al reconectar.
+     */
+    private fun sendLocalStroke(stroke: Stroke) {
+        markPending(stroke.id)
+        syncManager.sendStroke(stroke) { ok ->
+            if (ok) {
+                clearPending(stroke.id)
+            } else {
+                retryPending(stroke, 5_000)
+            }
+        }
+    }
+
+    private fun sendStartDay(marker: Stroke) {
+        markPending(marker.id)
+        syncManager.startDay(marker) { ok ->
+            if (ok) {
+                clearPending(marker.id)
+                val code = roomCode
+                if (code != null) {
+                    preferences.edit().remove(pendingDayKey(code)).apply()
+                }
+                val today = LocalDate.now().toString()
+                if (drawing.strokes.lastOrNull { it.tool == "day_marker" }?.dayKey == today) {
+                    drawing.strokes
+                        .filter { it.tool != "day_marker" }
+                        .forEach { sendLocalStroke(it) }
+                }
+            } else {
+                retryStartDay(marker)
+            }
+        }
+    }
+
+    private fun retryStartDay(marker: Stroke) {
+        viewModelScope.launch {
+            delay(5_000)
+            val code = roomCode ?: return@launch
+            if (preferences.getString(pendingDayKey(code), null) != marker.id) {
+                return@launch
+            }
+            val current = drawing.strokes.lastOrNull { it.tool == "day_marker" }
+            if (current?.id != marker.id) return@launch
+            sendStartDay(current)
+        }
+    }
+
+    private fun resumePendingDayReset() {
+        val code = roomCode ?: return
+        val markerId = preferences.getString(pendingDayKey(code), null) ?: return
+        val today = LocalDate.now().toString()
+        val marker = drawing.strokes.lastOrNull {
+            it.tool == "day_marker" && it.dayKey == today
+        }
+        if (marker == null || marker.id != markerId) {
+            preferences.edit().remove(pendingDayKey(code)).apply()
+            return
+        }
+        sendStartDay(marker)
+    }
+
+    private fun retryPending(stroke: Stroke, delayMs: Long) {
+        viewModelScope.launch {
+            delay(delayMs)
+            if (stroke.id !in pendingUploads) return@launch
+            syncManager.persistStroke(stroke) { ok ->
+                if (ok) {
+                    clearPending(stroke.id)
+                } else {
+                    retryPending(stroke, (delayMs * 2).coerceAtMost(60_000))
+                }
+            }
+        }
+    }
+
+    private fun retryPendingStrokes() {
+        val code = roomCode ?: return
+        if (preferences.getString(pendingDayKey(code), null) != null) {
+            resumePendingDayReset()
+            return
+        }
+        val localIds = drawing.strokes.map { it.id }.toSet()
+        pendingUploads.retainAll(localIds)
+        savePending()
+        drawing.strokes
+            .filter { it.id in pendingUploads }
+            .forEach { stroke ->
+                syncManager.persistStroke(stroke) { ok ->
+                    if (ok) {
+                        clearPending(stroke.id)
+                    } else {
+                        retryPending(stroke, 5_000)
+                    }
+                }
+            }
     }
 
     private fun configureMessages() {
@@ -701,7 +858,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         onResult: (Boolean) -> Unit
     ) {
         viewModelScope.launch {
-            val ok = withContext(Dispatchers.IO) {
+            val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val output = ByteArrayOutputStream()
                     if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 75, output)) {
@@ -778,13 +935,20 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
                         canvasWidth = if (drawing.canvasWidth > 0) drawing.canvasWidth else canvasWidth,
                         canvasHeight = if (drawing.canvasHeight > 0) drawing.canvasHeight else canvasHeight
                     )
-                    previous.forEach { syncManager.sendUndo(it.id) }
                     persist()
-                    syncManager.sendStroke(layer)
-                    true
-                }.getOrDefault(false)
+                    previous to layer
+                }.getOrNull()
             }
-            onResult(ok)
+            if (result != null) {
+                result.first.forEach {
+                    clearPending(it.id)
+                    syncManager.sendUndo(it.id)
+                }
+                sendLocalStroke(result.second)
+                onResult(true)
+            } else {
+                onResult(false)
+            }
         }
     }
 
@@ -793,7 +957,10 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         if (backgrounds.isEmpty()) return
         drawing = drawing.copy(strokes = drawing.strokes.filterNot { it.tool == "background" })
         persist()
-        backgrounds.forEach { syncManager.sendUndo(it.id) }
+        backgrounds.forEach {
+            clearPending(it.id)
+            syncManager.sendUndo(it.id)
+        }
     }
 
     fun rememberColor(argb: Long) {
@@ -822,33 +989,63 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         drawing = drawing.copy(
             strokes = drawing.strokes.filterNot { it.tool == "background_color" } + stroke
         )
-        previous.forEach { syncManager.sendUndo(it.id) }
+        previous.forEach {
+            clearPending(it.id)
+            syncManager.sendUndo(it.id)
+        }
         persist()
-        syncManager.sendStroke(stroke)
+        sendLocalStroke(stroke)
     }
 
     fun ensureToday() {
         viewModelScope.launch {
-            val today = LocalDate.now().toString()
-            val marker = drawing.strokes.lastOrNull { it.tool == "day_marker" }
-            val markerDay = marker?.dayKey
-
-            if (markerDay == today) return@launch
-
-            if (markerDay == null) {
-                appendDayMarker(today)
-                return@launch
+            dayResetMutex.withLock {
+                resetDayIfNeeded()
             }
-
-            val snapshot = drawing
-            archiveSnapshot(markerDay, snapshot)
-
-            val newMarker = dayMarker(today)
-            drawing = drawing.copy(strokes = listOf(newMarker))
-            persist()
-            syncManager.sendClear()
-            syncManager.sendStroke(newMarker)
         }
+    }
+
+    private suspend fun resetDayIfNeeded() {
+        val today = LocalDate.now().toString()
+        val marker = drawing.strokes.lastOrNull { it.tool == "day_marker" }
+        val markerDay = marker?.dayKey
+
+        if (markerDay == today) return
+
+        if (markerDay == null) {
+            appendDayMarker(today)
+            return
+        }
+
+        val snapshot = drawing
+        val startOfToday = runCatching {
+            LocalDate.now()
+                .atStartOfDay(ZoneId.systemDefault())
+                .toInstant()
+                .toEpochMilli()
+        }.getOrDefault(System.currentTimeMillis())
+
+        val oldStrokes = snapshot.strokes.filter {
+            it.tool == "day_marker" || it.createdAt < startOfToday
+        }
+        val newStrokes = snapshot.strokes.filter {
+            it.tool != "day_marker" && it.createdAt >= startOfToday
+        }
+        val oldSnapshot = snapshot.copy(strokes = oldStrokes)
+        archiveSnapshot(markerDay, oldSnapshot)
+
+        val newMarker = dayMarker(today)
+        drawing = drawing.copy(strokes = listOf(newMarker) + newStrokes)
+        val keepPending = (newStrokes.map { it.id } + newMarker.id).toSet()
+        pendingUploads.retainAll(keepPending)
+        val code = roomCode
+        if (code != null) {
+            preferences.edit().putString(pendingDayKey(code), newMarker.id).apply()
+        }
+        newStrokes.forEach { markPending(it.id) }
+        savePending()
+        persist()
+        sendStartDay(newMarker)
     }
 
     /** Archiva un dibujo de un día anterior si este teléfono aún conserva la copia. */
@@ -925,7 +1122,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         val marker = dayMarker(day)
         drawing = drawing.copy(strokes = drawing.strokes + marker)
         persist()
-        syncManager.sendStroke(marker)
+        sendLocalStroke(marker)
     }
 
     private fun dayMarker(day: String): Stroke {
@@ -968,10 +1165,24 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
             val code = roomCode ?: return@onSuccess
             val initialized = preferences.getBoolean("room_initialized_$code", false)
 
+            val remoteIds = remote.map { it.id }.toSet()
+            if (remoteIds.isNotEmpty() && pendingUploads.removeAll(remoteIds)) {
+                savePending()
+            }
+
             if (remote.isEmpty()) {
                 if (initialized) {
-                    // La sala fue limpiada: el servidor manda y se vacía lo local.
-                    if (drawing.strokes.isNotEmpty()) {
+                    val localIds = drawing.strokes.map { it.id }.toSet()
+                    pendingUploads.retainAll(localIds)
+                    val keep = drawing.strokes.filter { it.id in pendingUploads }
+                    if (keep.isNotEmpty()) {
+                        // No se pierde lo que aún no había llegado a Supabase.
+                        drawing = drawing.copy(strokes = keep)
+                        persist()
+                        keep.filterNot { isPendingDayResetMarker(it) }
+                            .forEach { sendLocalStroke(it) }
+                    } else if (drawing.strokes.isNotEmpty()) {
+                        // La sala fue limpiada: el servidor manda.
                         drawing = Drawing(
                             canvasWidth = drawing.canvasWidth,
                             canvasHeight = drawing.canvasHeight
@@ -980,7 +1191,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 } else {
                     // Primera vez en esta sala: comparte el dibujo local.
-                    drawing.strokes.forEach { syncManager.persistStroke(it) }
+                    drawing.strokes.forEach { sendLocalStroke(it) }
                     preferences.edit()
                         .putBoolean("room_initialized_$code", true)
                         .apply()
@@ -992,11 +1203,12 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
                 .putBoolean("room_initialized_$code", true)
                 .apply()
 
-            val remoteIds = remote.map { it.id }.toSet()
-            val cutoff = System.currentTimeMillis() - 5_000
-            // Conserva solo trazos locales recientes que aún no llegaron al servidor.
+            val cutoff = System.currentTimeMillis() - 10_000
+            // Conserva los trazos propios pendientes de subir y los recientes.
             val pending = drawing.strokes.filter {
-                it.id !in remoteIds && it.createdAt > cutoff
+                it.id !in remoteIds &&
+                    (it.id in pendingUploads || it.createdAt > cutoff) &&
+                    !isPendingDayResetMarker(it)
             }
 
             val merged = (remote + pending).sortedBy { it.createdAt }
@@ -1004,7 +1216,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
                 drawing = drawing.copy(strokes = merged)
                 persist()
             }
-            pending.forEach { syncManager.persistStroke(it) }
+            pending.forEach { sendLocalStroke(it) }
         }.onFailure {
             persistenceAvailable = false
             Log.w("PaoSync", "No se pudo cargar el historial de la sala", it)
@@ -1016,8 +1228,34 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         if (drawing.strokes.any { it.id == stroke.id }) return
         if (stroke.tool == "day_marker") {
             val currentDay = drawing.strokes.lastOrNull { it.tool == "day_marker" }?.dayKey
-            if (stroke.dayKey != null && stroke.dayKey != currentDay) {
-                archivePastDay(drawing)
+            val newDay = stroke.dayKey
+            if (newDay != null && (currentDay == null || newDay > currentDay)) {
+                val startOfToday = runCatching {
+                    LocalDate.now()
+                        .atStartOfDay(ZoneId.systemDefault())
+                        .toInstant()
+                        .toEpochMilli()
+                }.getOrDefault(stroke.createdAt)
+                val keep = drawing.strokes.filter {
+                    it.tool != "day_marker" && it.createdAt >= startOfToday
+                }
+                val oldStrokes = drawing.strokes.filter {
+                    it.tool == "day_marker" || it.createdAt < startOfToday
+                }
+                archivePastDay(drawing.copy(strokes = oldStrokes))
+                oldStrokes.filter { it.tool != "day_marker" }.forEach {
+                    clearPending(it.id)
+                    syncManager.sendUndo(it.id)
+                }
+                pendingUploads.retainAll(keep.map { it.id }.toSet())
+                savePending()
+                drawing = drawing.copy(strokes = listOf(stroke) + keep)
+                persist()
+                keep.forEach { sendLocalStroke(it) }
+                return
+            }
+            if (newDay != null && currentDay != null && newDay < currentDay) {
+                return
             }
         }
         clearRedo()
@@ -1028,6 +1266,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun applyRemoteUndo(strokeId: String) {
+        clearPending(strokeId)
         if (drawing.strokes.none { it.id == strokeId }) return
         clearRedo()
         drawing = drawing.copy(
@@ -1039,12 +1278,24 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     private fun applyRemoteClear() {
         archivePastDay(drawing)
         clearRedo()
-        if (drawing.strokes.isEmpty()) return
-        drawing = Drawing(
-            canvasWidth = drawing.canvasWidth,
-            canvasHeight = drawing.canvasHeight
-        )
-        persist()
+        val localIds = drawing.strokes.map { it.id }.toSet()
+        pendingUploads.retainAll(localIds)
+        val keep = drawing.strokes.filter { it.id in pendingUploads }
+        if (keep.isEmpty()) {
+            clearAllPending()
+            if (drawing.strokes.isEmpty()) return
+            drawing = Drawing(
+                canvasWidth = drawing.canvasWidth,
+                canvasHeight = drawing.canvasHeight
+            )
+            persist()
+        } else {
+            // No borres trazos propios que aún no habían llegado a Supabase.
+            drawing = drawing.copy(strokes = keep)
+            persist()
+            keep.filterNot { isPendingDayResetMarker(it) }
+                .forEach { sendLocalStroke(it) }
+        }
     }
 
     private fun mergePeerState(strokes: List<Stroke>) {
