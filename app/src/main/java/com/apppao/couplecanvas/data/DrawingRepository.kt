@@ -5,13 +5,20 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.util.Base64
+import com.apppao.couplecanvas.model.BrushType
+import com.apppao.couplecanvas.model.Cap
+import com.apppao.couplecanvas.model.DrawPoint
 import com.apppao.couplecanvas.model.Drawing
+import com.apppao.couplecanvas.model.Join
+import com.apppao.couplecanvas.model.ShapeType
 import com.apppao.couplecanvas.model.Stroke
+import com.apppao.couplecanvas.model.outline
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.UUID
@@ -339,7 +346,7 @@ class DrawingRepository(private val context: Context) {
                     val margin = when {
                         stroke.tool == "fill" -> 0f
                         stroke.eraser -> stroke.width * 1.5f
-                        else -> stroke.width / 2f
+                        else -> stroke.width * BrushType.fromKey(stroke.brush).spec.maxWidthScale / 2f
                     }
                     stroke.points.forEach { point ->
                         left = min(left, point.x - margin)
@@ -502,56 +509,102 @@ class DrawingRepository(private val context: Context) {
         val points = stroke.points
         if (points.isEmpty()) return
 
-        paint.color = if (stroke.eraser) backgroundColor else stroke.colorArgb.toInt()
-        paint.strokeWidth = if (stroke.eraser) stroke.width * 3f else stroke.width
+        val shape = shapeOf(stroke)
+        val brush = BrushType.fromKey(stroke.brush)
+        val baseColor = if (stroke.eraser) backgroundColor else stroke.colorArgb.toInt()
+        val baseWidth = if (stroke.eraser) stroke.width * 3f else stroke.width
 
-        when (stroke.tool) {
-            "line" -> {
-                if (points.size >= 2) {
-                    canvas.drawLine(points[0].x, points[0].y, points[1].x, points[1].y, paint)
-                }
+        // Relleno de una forma cerrada: una sola pasada sólida, sin pincel.
+        if (shape != null && shape.closed && stroke.filled && !stroke.eraser) {
+            paint.style = Paint.Style.FILL
+            paint.color = baseColor
+            canvas.drawPath(shapePath(shape, points, stroke.segments), paint)
+            paint.style = Paint.Style.STROKE
+            return
+        }
+
+        val shapeOutline = shape?.let { shapePath(it, points, stroke.segments) }
+        val freehand = if (shape == null && points.size > 1) freehandPath(points) else null
+        val singleDot = shape == null && points.size == 1
+
+        for (pass in brush.spec.passes) {
+            paint.color = scaledAlpha(baseColor, pass.alphaScale)
+            paint.strokeWidth = baseWidth * pass.widthScale
+            paint.strokeCap = brush.spec.cap.toAndroidCap()
+            paint.strokeJoin = brush.spec.join.toAndroidJoin()
+            paint.pathEffect = if (pass.dashOn > 0f) {
+                DashPathEffect(
+                    floatArrayOf(baseWidth * pass.dashOn, baseWidth * pass.dashOff),
+                    0f
+                )
+            } else {
+                null
             }
 
-            "rect" -> {
-                if (points.size >= 2) {
-                    val left = min(points[0].x, points[1].x)
-                    val top = min(points[0].y, points[1].y)
-                    val right = max(points[0].x, points[1].x)
-                    val bottom = max(points[0].y, points[1].y)
-                    canvas.drawRect(left, top, right, bottom, paint)
-                }
-            }
-
-            "ellipse" -> {
-                if (points.size >= 2) {
-                    val left = min(points[0].x, points[1].x)
-                    val top = min(points[0].y, points[1].y)
-                    val right = max(points[0].x, points[1].x)
-                    val bottom = max(points[0].y, points[1].y)
-                    canvas.drawOval(RectF(left, top, right, bottom), paint)
-                }
-            }
-
-            else -> {
-                if (points.size == 1) {
-                    canvas.drawCircle(points[0].x, points[0].y, paint.strokeWidth / 2f, paint)
-                    return
-                }
-
-                val path = Path()
-                path.moveTo(points[0].x, points[0].y)
-                for (i in 1 until points.size) {
-                    val previous = points[i - 1]
-                    val current = points[i]
-                    val midX = (previous.x + current.x) / 2f
-                    val midY = (previous.y + current.y) / 2f
-                    path.quadTo(previous.x, previous.y, midX, midY)
-                }
-                val last = points.last()
-                path.lineTo(last.x, last.y)
-                canvas.drawPath(path, paint)
+            when {
+                singleDot -> canvas.drawCircle(
+                    points[0].x, points[0].y, paint.strokeWidth / 2f, paint
+                )
+                shapeOutline != null -> canvas.drawPath(shapeOutline, paint)
+                freehand != null -> canvas.drawPath(freehand, paint)
             }
         }
+        paint.pathEffect = null
+    }
+
+    /** Resuelve la forma de un trazo, incluyendo las claves heredadas line/rect/ellipse. */
+    private fun shapeOf(stroke: Stroke): ShapeType? = when (stroke.tool) {
+        "shape" -> ShapeType.fromKey(stroke.shape)
+        "line" -> ShapeType.Line
+        "rect" -> ShapeType.Rect
+        "ellipse" -> ShapeType.Ellipse
+        else -> null
+    }
+
+    private fun shapePath(shape: ShapeType, points: List<DrawPoint>, segments: Int): Path {
+        val a = points.firstOrNull() ?: return Path()
+        val b = points.getOrElse(1) { a }
+        val outline = shape.outline(a, b, segments)
+        return Path().apply {
+            val first = outline.firstOrNull() ?: return@apply
+            moveTo(first.x, first.y)
+            for (i in 1 until outline.size) {
+                lineTo(outline[i].x, outline[i].y)
+            }
+            if (shape.closed) close()
+        }
+    }
+
+    private fun freehandPath(points: List<DrawPoint>): Path {
+        val path = Path()
+        path.moveTo(points[0].x, points[0].y)
+        for (i in 1 until points.size) {
+            val previous = points[i - 1]
+            val current = points[i]
+            val midX = (previous.x + current.x) / 2f
+            val midY = (previous.y + current.y) / 2f
+            path.quadTo(previous.x, previous.y, midX, midY)
+        }
+        val last = points.last()
+        path.lineTo(last.x, last.y)
+        return path
+    }
+
+    private fun Cap.toAndroidCap(): Paint.Cap = when (this) {
+        Cap.Round -> Paint.Cap.ROUND
+        Cap.Square -> Paint.Cap.SQUARE
+        Cap.Butt -> Paint.Cap.BUTT
+    }
+
+    private fun Join.toAndroidJoin(): Paint.Join = when (this) {
+        Join.Round -> Paint.Join.ROUND
+        Join.Bevel -> Paint.Join.BEVEL
+        Join.Miter -> Paint.Join.MITER
+    }
+
+    private fun scaledAlpha(color: Int, scale: Float): Int {
+        val alpha = (Color.alpha(color) * scale).roundToInt().coerceIn(0, 255)
+        return Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
     }
 
     fun savePng(bitmap: Bitmap): File {

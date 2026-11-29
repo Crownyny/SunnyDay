@@ -1,5 +1,6 @@
 package com.apppao.couplecanvas
 
+import com.apppao.couplecanvas.model.BrushType
 import com.apppao.couplecanvas.model.DrawPoint
 import com.apppao.couplecanvas.model.Drawing
 import com.apppao.couplecanvas.model.Stroke
@@ -28,6 +29,22 @@ class DrawingSerializationTest {
                     colorArgb = 0xFF111111L,
                     width = 14f,
                     eraser = true
+                ),
+                Stroke(
+                    points = listOf(DrawPoint(9f, 10f), DrawPoint(11f, 12f)),
+                    colorArgb = 0xFF4C9AFFL,
+                    width = 10f,
+                    tool = "ellipse",
+                    brush = "neon"
+                ),
+                Stroke(
+                    points = listOf(DrawPoint(13f, 14f), DrawPoint(15f, 16f)),
+                    colorArgb = 0xFFE53935L,
+                    width = 6f,
+                    tool = "shape",
+                    shape = "star",
+                    filled = true,
+                    segments = 5
                 )
             )
         )
@@ -36,6 +53,17 @@ class DrawingSerializationTest {
         val decoded = json.decodeFromString(Drawing.serializer(), encoded)
 
         assertEquals(drawing, decoded)
+    }
+
+    @Test
+    fun missingBrushFieldDefaultsToPen() {
+        val legacyJson = """
+            {"strokes":[{"id":"a","points":[{"x":1.0,"y":2.0}]}],"canvasWidth":0,"canvasHeight":0}
+        """.trimIndent()
+
+        val decoded = json.decodeFromString(Drawing.serializer(), legacyJson)
+
+        assertEquals(BrushType.Pen.key, decoded.strokes.single().brush)
     }
 
     @Test

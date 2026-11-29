@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,16 +41,14 @@ import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AutoFixOff
 import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Colorize
-import androidx.compose.material.icons.filled.CropSquare
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.FormatColorFill
 import androidx.compose.material.icons.filled.LineWeight
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Opacity
 import androidx.compose.material.icons.filled.PanTool
-import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -69,11 +69,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
@@ -93,13 +93,17 @@ import androidx.core.content.ContextCompat
 import com.apppao.couplecanvas.PaoViewModel
 import com.apppao.couplecanvas.data.PhotoLoader
 import com.apppao.couplecanvas.data.RenderedContent
+import com.apppao.couplecanvas.model.BrushType
+import com.apppao.couplecanvas.model.Cap
 import com.apppao.couplecanvas.model.DrawPoint
+import com.apppao.couplecanvas.model.Join
+import com.apppao.couplecanvas.model.ShapeType
 import com.apppao.couplecanvas.model.Stroke as DrawStroke
+import com.apppao.couplecanvas.model.outline
 import com.apppao.couplecanvas.sync.SyncStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -108,16 +112,15 @@ private enum class DrawTool(
     val label: String,
     val icon: ImageVector
 ) {
-    Brush("brush", "Pincel", Icons.Default.Brush),
-    Line("line", "Línea", Icons.Default.ShowChart),
-    Rectangle("rect", "Rect", Icons.Default.CropSquare),
-    Ellipse("ellipse", "Círculo", Icons.Default.RadioButtonUnchecked),
-    Fill("fill", "Bote", Icons.Default.FormatColorFill),
-    Eyedropper("eyedropper", "Pipeta", Icons.Default.Colorize),
+    Brush("brush", "Dibujar", Icons.Default.Brush),
+    Shape("shape", "Formas", Icons.Default.Category),
+    Fill("fill", "Rellenar", Icons.Default.FormatColorFill),
+    Eraser("eraser", "Borrar", Icons.Default.AutoFixOff),
     Move("move", "Mover", Icons.Default.PanTool),
-    Eraser("eraser", "Borrar", Icons.Default.AutoFixOff)
+    Eyedropper("eyedropper", "Pipeta", Icons.Default.Colorize)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
     val context = LocalContext.current
@@ -127,6 +130,10 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
     var brushWidth by remember { mutableFloatStateOf(8f) }
     var opacity by remember { mutableFloatStateOf(1f) }
     var tool by remember { mutableStateOf(DrawTool.Brush) }
+    var brushType by remember { mutableStateOf(BrushType.Pen) }
+    var shapeType by remember { mutableStateOf(ShapeType.Rect) }
+    var filled by remember { mutableStateOf(false) }
+    var segments by remember { mutableStateOf(6) }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var renderedContent by remember { mutableStateOf<RenderedContent?>(null) }
     val currentPoints = remember { mutableStateListOf<Offset>() }
@@ -520,7 +527,19 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                                                 colorArgb = commitColor,
                                                 width = brushWidth * density,
                                                 eraser = tool == DrawTool.Eraser,
-                                                tool = tool.key
+                                                tool = tool.key,
+                                                brush = if (tool == DrawTool.Brush) {
+                                                    brushType.key
+                                                } else {
+                                                    BrushType.Pen.key
+                                                },
+                                                shape = if (tool == DrawTool.Shape) shapeType.key else "",
+                                                filled = tool == DrawTool.Shape && filled,
+                                                segments = if (tool == DrawTool.Shape && shapeType.needsSegments) {
+                                                    segments
+                                                } else {
+                                                    0
+                                                }
                                             ),
                                             canvasSize.width,
                                             canvasSize.height
@@ -619,70 +638,66 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                     }
 
                     if (currentPoints.isNotEmpty()) {
-                    val previewColor = if (tool == DrawTool.Eraser) {
-                        backgroundColor
-                    } else {
-                        color.copy(alpha = opacity)
-                    }
+                    val isEraser = tool == DrawTool.Eraser
+                    val isShape = tool == DrawTool.Shape
+                    val baseColor = if (isEraser) backgroundColor else color
                     val widthPx =
-                        (if (tool == DrawTool.Eraser) brushWidth * 3f else brushWidth) *
+                        (if (isEraser) brushWidth * 3f else brushWidth) *
                             density * fitScale * viewScale
+                    val activeBrush = if (isEraser || isShape) BrushType.Pen else brushType
 
-                    when (tool) {
-                        DrawTool.Line -> {
-                            if (currentPoints.size >= 2) {
-                                drawLine(
-                                    color = previewColor,
-                                    start = currentPoints.first(),
-                                    end = currentPoints.last(),
-                                    strokeWidth = widthPx,
-                                    cap = StrokeCap.Round
-                                )
-                            }
-                        }
-
-                        DrawTool.Rectangle -> {
-                            if (currentPoints.size >= 2) {
-                                val a = currentPoints.first()
-                                val b = currentPoints.last()
-                                drawRect(
-                                    color = previewColor,
-                                    topLeft = Offset(min(a.x, b.x), min(a.y, b.y)),
-                                    size = Size(abs(b.x - a.x), abs(b.y - a.y)),
-                                    style = StrokeStyle(width = widthPx)
-                                )
-                            }
-                        }
-
-                        DrawTool.Ellipse -> {
-                            if (currentPoints.size >= 2) {
-                                val a = currentPoints.first()
-                                val b = currentPoints.last()
-                                drawOval(
-                                    color = previewColor,
-                                    topLeft = Offset(min(a.x, b.x), min(a.y, b.y)),
-                                    size = Size(abs(b.x - a.x), abs(b.y - a.y)),
-                                    style = StrokeStyle(width = widthPx)
-                                )
-                            }
-                        }
-
-                        else -> {
-                            val path = Path().apply {
-                                moveTo(currentPoints[0].x, currentPoints[0].y)
-                                for (index in 1 until currentPoints.size) {
-                                    lineTo(currentPoints[index].x, currentPoints[index].y)
-                                }
-                            }
-                            drawPath(
-                                path = path,
-                                color = previewColor,
-                                style = StrokeStyle(
-                                    width = widthPx,
-                                    cap = StrokeCap.Round,
-                                    join = StrokeJoin.Round
-                                )
+                    val targetPath: Path? = if (isShape) {
+                        if (currentPoints.size >= 2) {
+                            shapeComposePath(
+                                shapeType,
+                                currentPoints[0],
+                                currentPoints[1],
+                                segments
                             )
+                        } else {
+                            null
+                        }
+                    } else {
+                        Path().apply {
+                            moveTo(currentPoints[0].x, currentPoints[0].y)
+                            for (index in 1 until currentPoints.size) {
+                                lineTo(currentPoints[index].x, currentPoints[index].y)
+                            }
+                        }
+                    }
+
+                    if (targetPath != null) {
+                        if (isShape && shapeType.closed && filled) {
+                            drawPath(targetPath, color = baseColor.copy(alpha = opacity))
+                        } else {
+                            val cap = activeBrush.spec.cap.toComposeCap()
+                            val join = activeBrush.spec.join.toComposeJoin()
+                            for (pass in activeBrush.spec.passes) {
+                                val strokeColor = if (isEraser) {
+                                    baseColor
+                                } else {
+                                    baseColor.copy(alpha = opacity * pass.alphaScale)
+                                }
+                                val passWidth = widthPx * pass.widthScale
+                                val dashEffect = if (pass.dashOn > 0f) {
+                                    PathEffect.dashPathEffect(
+                                        floatArrayOf(widthPx * pass.dashOn, widthPx * pass.dashOff),
+                                        0f
+                                    )
+                                } else {
+                                    null
+                                }
+                                drawPath(
+                                    path = targetPath,
+                                    color = strokeColor,
+                                    style = StrokeStyle(
+                                        width = passWidth,
+                                        cap = cap,
+                                        join = join,
+                                        pathEffect = dashEffect
+                                    )
+                                )
+                            }
                         }
                     }
                 }
@@ -762,6 +777,74 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                             }
                         }
                     )
+                }
+            }
+
+            if (tool == DrawTool.Brush) {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    BrushType.entries.forEach { candidate ->
+                        BrushButton(
+                            brush = candidate,
+                            color = color,
+                            selected = brushType == candidate,
+                            onClick = { brushType = candidate }
+                        )
+                    }
+                }
+            }
+
+            if (tool == DrawTool.Shape) {
+                Spacer(Modifier.height(6.dp))
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ShapeType.entries.forEach { candidate ->
+                        ShapeButton(
+                            shape = candidate,
+                            selected = shapeType == candidate,
+                            onClick = { shapeType = candidate }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FillToggle(
+                        filled = filled,
+                        enabled = shapeType.closed,
+                        onFillChange = { filled = it }
+                    )
+                    if (shapeType.needsSegments) {
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = if (shapeType == ShapeType.Star) "Puntas" else "Lados",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Slider(
+                            value = segments.toFloat(),
+                            onValueChange = { segments = it.roundToInt() },
+                            valueRange = 3f..12f,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 6.dp)
+                        )
+                        Text(
+                            text = segments.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 
@@ -936,4 +1019,235 @@ private fun ColorSwatch(color: Color, onClick: () -> Unit) {
             .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
             .clickable(onClick = onClick)
     )
+}
+
+@Composable
+private fun BrushButton(
+    brush: BrushType,
+    color: Color,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val container = if (selected) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        Color.Transparent
+    }
+    val content = if (selected) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Column(
+        modifier = Modifier
+            .width(56.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(container)
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        BrushThumbnail(
+            brush = brush,
+            color = content,
+            modifier = Modifier.size(width = 34.dp, height = 16.dp)
+        )
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = brush.label,
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Medium,
+            color = content,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun BrushThumbnail(
+    brush: BrushType,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val y = size.height / 2f
+        val baseWidth = size.height * 0.55f
+        for (pass in brush.spec.passes) {
+            // Se intensifica la opacidad para que el estilo se aprecie en la miniatura.
+            val passColor = color.copy(alpha = (pass.alphaScale * 3f).coerceIn(0.35f, 1f))
+            val passWidth = (baseWidth * pass.widthScale).coerceIn(1f, size.height)
+            val dash = if (pass.dashOn > 0f) {
+                PathEffect.dashPathEffect(
+                    floatArrayOf(baseWidth * pass.dashOn, baseWidth * pass.dashOff),
+                    0f
+                )
+            } else {
+                null
+            }
+            drawLine(
+                color = passColor,
+                start = Offset(2f, y),
+                end = Offset(size.width - 2f, y),
+                strokeWidth = passWidth,
+                cap = brush.spec.cap.toComposeCap(),
+                pathEffect = dash
+            )
+        }
+    }
+}
+
+private fun Cap.toComposeCap(): StrokeCap = when (this) {
+    Cap.Round -> StrokeCap.Round
+    Cap.Square -> StrokeCap.Square
+    Cap.Butt -> StrokeCap.Butt
+}
+
+private fun Join.toComposeJoin(): StrokeJoin = when (this) {
+    Join.Round -> StrokeJoin.Round
+    Join.Bevel -> StrokeJoin.Bevel
+    Join.Miter -> StrokeJoin.Miter
+}
+
+@Composable
+private fun ShapeButton(
+    shape: ShapeType,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val container = if (selected) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        Color.Transparent
+    }
+    val content = if (selected) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Column(
+        modifier = Modifier
+            .width(52.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(container)
+            .clickable(onClick = onClick)
+            .padding(vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        ShapeThumbnail(
+            shape = shape,
+            color = content,
+            modifier = Modifier.size(width = 30.dp, height = 20.dp)
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = shape.label,
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Medium,
+            color = content,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun ShapeThumbnail(
+    shape: ShapeType,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val pad = size.minDimension * 0.16f
+        val a = Offset(pad, pad)
+        val b = Offset(size.width - pad, size.height - pad)
+        val segments = if (shape.needsSegments) 5 else 0
+        val outline = shape.outline(DrawPoint(a.x, a.y), DrawPoint(b.x, b.y), segments)
+        if (outline.isEmpty()) return@Canvas
+        val path = Path().apply {
+            moveTo(outline[0].x, outline[0].y)
+            for (i in 1 until outline.size) {
+                lineTo(outline[i].x, outline[i].y)
+            }
+            if (shape.closed) close()
+        }
+        drawPath(
+            path = path,
+            color = color,
+            style = StrokeStyle(
+                width = 1.6.dp.toPx(),
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round
+            )
+        )
+    }
+}
+
+@Composable
+private fun FillToggle(
+    filled: Boolean,
+    enabled: Boolean,
+    onFillChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        FillSegment("Contorno", !filled, enabled) { onFillChange(false) }
+        FillSegment("Relleno", filled, enabled) { onFillChange(true) }
+    }
+}
+
+@Composable
+private fun FillSegment(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val container = if (selected) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        Color.Transparent
+    }
+    val content = if (selected) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.Medium,
+        color = if (enabled) {
+            content
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+        },
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(container)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    )
+}
+
+private fun shapeComposePath(
+    shape: ShapeType,
+    a: Offset,
+    b: Offset,
+    segments: Int
+): Path {
+    val outline = shape.outline(DrawPoint(a.x, a.y), DrawPoint(b.x, b.y), segments)
+    return Path().apply {
+        val first = outline.firstOrNull() ?: return@apply
+        moveTo(first.x, first.y)
+        for (i in 1 until outline.size) {
+            lineTo(outline[i].x, outline[i].y)
+        }
+        if (shape.closed) close()
+    }
 }
