@@ -2,13 +2,16 @@
 
 App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo en tiempo real con tu pareja.
 
-## Estado actual (v0.12.9)
+## Estado actual (v0.13.0)
 
 - **Nombre SunnyDay** e **icono del sol** (Icon.png adaptativo).
 - **Título con mensajes de la pareja**: rota sola cada 25 s y cambia al tocarlo. En tu inicio solo aparecen los mensajes de la otra persona; los tuyos se gestionan en «Mensajes».
 - **Vista previa del inicio:** puedes arrastrarla y pellizcar para acercar/alejar sin entrar a dibujar; toca el aviso «Toca aquí para centrar» para volver al centro.
 - **Interfaz de dibujo compacta**: barra superior fina + dos filas de herramientas con iconos (sin panel apilado).
-- Herramientas: **pincel, línea, rectángulo, círculo, bote, pipeta y borrador**.
+- **Herramientas**: Dibujar (con 6 pinceles), Formas (11 formas), Emoji (por categorías), Rellenar, Borrar, Mover y Pipeta.
+- **Pinceles**: bolígrafo, lápiz, marcador, resaltador, punteado y neón; se aplican al trazo libre y al borde de las formas.
+- **Formas geométricas**: línea, rectángulo, rectángulo redondeado, círculo, triángulo, rombo, flecha, polígono, estrella, corazón y media luna; con relleno/contorno, lados/puntas ajustables, rotación y redimensionado por esquinas antes de fijarlas.
+- **Emojis**: se colocan como stickers editables (mover, redimensionar y girar) desde un selector con categorías.
 - **Selector de color completo**: cuadrado saturación/brillo, barra de tono, paleta, colores recientes y hex.
 - **Opacidad** ajustable (10–100 %).
 - **Color de fondo del lienzo** (6 tonos suaves).
@@ -30,6 +33,12 @@ App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo
 - **Fondo de pantalla con destino**: inicio, bloqueo o ambas.
 - **Fondo automático** (~1 s tras cada cambio) o **fondo animado en tiempo real** que respeta el recorte elegido.
 - Widget de inicio con el último dibujo (se refresca al guardar y cada ~15 min).
+
+## Versionamiento
+
+Las versiones siguen **SemVer adaptado** (`MAJOR.MINOR.PATCH`) y cada release se etiqueta en git como `vX.Y.Z`. Las reglas completas (cuándo subir MINOR/PATCH, uso de `versionCode`, convención de commits, naming del APK y compatibilidad de datos/sincronización) están en [`VERSIONAMIENTO.md`](VERSIONAMIENTO.md); el historial por versión está en [`CHANGELOG.md`](CHANGELOG.md).
+
+Versión actual: **0.13.0** (versionCode 28).
 
 ## Configuración de Supabase (una sola vez)
 
@@ -76,10 +85,12 @@ El código de sala es el secreto compartido: usa uno generado por la app (8 cara
 
 ## Compilar
 
-Requisitos: JDK 21, Android SDK (platform 35, build-tools 35) y Gradle 8.11+.
+Requisitos: JDK 17 o 21, Android SDK (platform 35, build-tools 35) y Gradle 8.11+.
+
+> Importante: JDK 25 o 27 **no** funcionan con el Kotlin DSL de Gradle 8.11 (falla con `JavaVersion.parse`). Usa JDK 17 o 21.
 
 ```bash
-export JAVA_HOME=$HOME/.local/opt/jdk21
+export JAVA_HOME=/usr/lib/jvm/java-17-openjdk   # o la ruta a tu JDK 17/21
 export ANDROID_HOME=$HOME/Android/Sdk
 ./gradlew :app:assembleDebug
 ```

@@ -13,6 +13,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,6 +35,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,6 +49,7 @@ import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Colorize
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.FormatColorFill
 import androidx.compose.material.icons.filled.LineWeight
 import androidx.compose.material.icons.filled.MoreVert
@@ -69,6 +75,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -78,6 +85,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke as StrokeStyle
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -93,6 +103,7 @@ import androidx.core.content.ContextCompat
 import com.apppao.couplecanvas.PaoViewModel
 import com.apppao.couplecanvas.data.PhotoLoader
 import com.apppao.couplecanvas.data.RenderedContent
+import com.apppao.couplecanvas.data.drawEmojiGlyph
 import com.apppao.couplecanvas.model.BrushType
 import com.apppao.couplecanvas.model.Cap
 import com.apppao.couplecanvas.model.DrawPoint
@@ -104,8 +115,11 @@ import com.apppao.couplecanvas.sync.SyncStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 private enum class DrawTool(
     val key: String,
@@ -114,17 +128,118 @@ private enum class DrawTool(
 ) {
     Brush("brush", "Dibujar", Icons.Default.Brush),
     Shape("shape", "Formas", Icons.Default.Category),
+    Emoji("emoji", "Emoji", Icons.Default.Face),
     Fill("fill", "Rellenar", Icons.Default.FormatColorFill),
     Eraser("eraser", "Borrar", Icons.Default.AutoFixOff),
     Move("move", "Mover", Icons.Default.PanTool),
     Eyedropper("eyedropper", "Pipeta", Icons.Default.Colorize)
 }
 
+/** Grupo de emojis para el selector. */
+private data class EmojiCategory(val label: String, val emojis: List<String>)
+
+/** Emojis disponibles, agrupados por categoría para un selector más ordenado. */
+private val EmojiCategories = listOf(
+    EmojiCategory(
+        "Amor",
+        listOf(
+            "❤️", "🧡", "💛", "💚", "💙", "💜", "🤍", "🖤", "🤎", "💔",
+            "❣️", "💕", "💞", "💓", "💗", "💖", "💘", "💝", "💟", "💌",
+            "😍", "🥰", "😘", "💋", "🌹", "💐", "💍", "🥂",
+            "👩‍❤️‍👨", "👩‍❤️‍💋‍👨", "💏", "💑"
+        )
+    ),
+    EmojiCategory(
+        "Caritas",
+        listOf(
+            "😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😂", "🙂", "🙃",
+            "😉", "😊", "😇", "🥲", "😍", "🥰", "😘", "😗", "😙", "😚",
+            "😋", "😛", "😜", "🤪", "😝", "🤗", "🤭", "🤫", "🤔", "😐",
+            "😑", "😶", "😏", "😒", "🙄", "😬", "😌", "😔", "😪", "🤤",
+            "😴", "😷", "🤒", "🤕", "🤢", "🤮", "🥵", "🥶", "😵", "🤯",
+            "🤠", "🥳", "😎", "🤓", "🧐", "😕", "😟", "🙁", "☹️", "😮",
+            "😲", "😳", "🥺", "😦", "😧", "😨", "😰", "😥", "😢", "😭",
+            "😱", "😖", "😣", "😞", "😓", "😩", "😫", "🥱", "😤", "😡",
+            "😠", "🤬", "😈", "👿", "💀", "🤡", "👻", "👽", "🤖"
+        )
+    ),
+    EmojiCategory(
+        "Animales",
+        listOf(
+            "🐶", "🐱", "🐭", "🐹", "🐰", "🦊", "🐻", "🐼", "🐨", "🐯",
+            "🦁", "🐮", "🐷", "🐸", "🐵", "🙈", "🙉", "🙊", "🐔", "🐧",
+            "🐦", "🐤", "🦆", "🦅", "🦉", "🦄", "🐝", "🦋", "🐌", "🐞",
+            "🐢", "🐍", "🦎", "🐙", "🦑", "🦀", "🐠", "🐟", "🐬", "🐳",
+            "🦈", "🐊", "🐘", "🦒", "🦓", "🐎", "🐑", "🐐", "🦌", "🐕",
+            "🐈", "🐓", "🦃", "🕊️", "🐇", "🦔", "🐿️", "🦦", "🦥", "🐾"
+        )
+    ),
+    EmojiCategory(
+        "Naturaleza",
+        listOf(
+            "🌸", "🌷", "🌺", "🌻", "🌼", "🌹", "🥀", "💐", "🌱", "🌿",
+            "☘️", "🍀", "🍁", "🍂", "🍃", "🌾", "🌵", "🌴", "🌳", "🌲",
+            "🪴", "🏵️", "💮", "🌈", "☀️", "🌤️", "⛅", "🌥️", "☁️", "🌦️",
+            "🌧️", "⛈️", "🌩️", "❄️", "☃️", "⛄", "🌬️", "💨", "🌪️", "🌫️",
+            "🌊", "🌙", "🌛", "🌜", "🌝", "🌞", "⭐", "🌟", "✨", "💫",
+            "☄️", "🌠", "🪐", "🌌", "🔥", "💧", "🌋", "🏔️", "🌅", "🌄"
+        )
+    ),
+    EmojiCategory(
+        "Comida",
+        listOf(
+            "🍎", "🍐", "🍊", "🍋", "🍌", "🍉", "🍇", "🍓", "🫐", "🍈",
+            "🍒", "🍑", "🥭", "🍍", "🥥", "🥝", "🍅", "🍆", "🥑", "🥦",
+            "🥬", "🥒", "🌶️", "🌽", "🥕", "🧄", "🧅", "🥔", "🍠", "🥐",
+            "🍞", "🥖", "🥨", "🧀", "🥚", "🍳", "🧈", "🥞", "🧇", "🥓",
+            "🍔", "🍟", "🍕", "🌭", "🥪", "🌮", "🌯", "🥗", "🍝", "🍜",
+            "🍲", "🍣", "🍤", "🍦", "🍧", "🍨", "🍩", "🍪", "🎂", "🍰",
+            "🧁", "🥧", "🍫", "🍬", "🍭", "🍮", "🍯", "🍼", "🥛", "☕",
+            "🍵", "🧋", "🥤", "🍺", "🍷", "🥂", "🍾"
+        )
+    ),
+    EmojiCategory(
+        "Fiesta",
+        listOf(
+            "🎉", "🎊", "🎈", "🎁", "🎀", "🎂", "🍾", "🥂", "🎇", "🎆",
+            "✨", "🪩", "🕯️", "🎭", "🎨", "🎬", "🎤", "🎧", "🎵", "🎶",
+            "🥳", "🎯", "🎲", "🎮", "🕹️", "🎰", "🎳", "🏆", "🥇", "🥈",
+            "🥉", "🏅", "🎖️", "🌟", "⭐", "💫", "🪄", "🎪", "🎠", "🎡",
+            "🎢"
+        )
+    ),
+    EmojiCategory(
+        "Símbolos",
+        listOf(
+            "💯", "✅", "❌", "❓", "❗", "💤", "💢", "💥", "💦", "💨",
+            "💫", "💬", "🗯️", "💭", "🔔", "🔕", "📣", "📢", "🔊", "🔈",
+            "🔇", "💡", "🔦", "🕯️", "🔥", "❄️", "⭐", "🌟", "✨", "⚡",
+            "☄️", "💎", "👑", "🛡️", "⚔️", "🗡️", "🏹", "🪄", "🎩", "🔮",
+            "📿", "💊", "🩹", "🧸", "🪁", "🎈"
+        )
+    )
+)
+
+/** Forma ya colocada en el tablero que aún se puede mover/redimensionar. */
+private data class PendingShape(
+    val shape: ShapeType,
+    val rect: Rect,
+    val filled: Boolean,
+    val segments: Int,
+    val color: Color,
+    val opacity: Float,
+    val width: Float,
+    val brush: BrushType,
+    val rotation: Float = 0f,
+    val emoji: String? = null
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
     val context = LocalContext.current
     val density = LocalDensity.current.density
+    val selectionColor = MaterialTheme.colorScheme.primary
 
     var color by remember { mutableStateOf(AppPalette.first()) }
     var brushWidth by remember { mutableFloatStateOf(8f) }
@@ -134,6 +249,9 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
     var shapeType by remember { mutableStateOf(ShapeType.Rect) }
     var filled by remember { mutableStateOf(false) }
     var segments by remember { mutableStateOf(6) }
+    var selectedEmoji by remember { mutableStateOf(EmojiCategories.first().emojis.first()) }
+    var emojiCategoryIndex by remember { mutableStateOf(0) }
+    var pendingShape by remember { mutableStateOf<PendingShape?>(null) }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var renderedContent by remember { mutableStateOf<RenderedContent?>(null) }
     val currentPoints = remember { mutableStateListOf<Offset>() }
@@ -338,7 +456,108 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
         if (!isSavingPhoto) cancelPhotoPlacement()
     }
 
+    BackHandler(enabled = pendingShape != null) {
+        pendingShape = null
+    }
+
     val commitColor = color.copy(alpha = opacity).toArgb().toLong() and 0xFFFFFFFFL
+
+    val placeShape: (Offset) -> Unit = { offset ->
+        // Reinicia el zoom para que la forma pendiente y el trazo final coincidan.
+        viewOffset = Offset.Zero
+        viewScale = 1f
+        val defaultSize = minOf(canvasSize.width, canvasSize.height) * 0.4f
+        if (defaultSize >= 8f) {
+            val half = defaultSize / 2f
+            pendingShape = PendingShape(
+                shape = shapeType,
+                rect = Rect(
+                    offset.x - half,
+                    offset.y - half,
+                    offset.x + half,
+                    offset.y + half
+                ),
+                filled = filled,
+                segments = if (shapeType.needsSegments) segments else 0,
+                color = color,
+                opacity = opacity,
+                width = brushWidth * density,
+                brush = brushType
+            )
+        }
+    }
+
+    val placeEmoji: (Offset) -> Unit = { offset ->
+        viewOffset = Offset.Zero
+        viewScale = 1f
+        val defaultSize = minOf(canvasSize.width, canvasSize.height) * 0.3f
+        if (defaultSize >= 8f) {
+            val half = defaultSize / 2f
+            pendingShape = PendingShape(
+                shape = ShapeType.Rect,
+                rect = Rect(
+                    offset.x - half,
+                    offset.y - half,
+                    offset.x + half,
+                    offset.y + half
+                ),
+                filled = false,
+                segments = 0,
+                color = color,
+                opacity = opacity,
+                width = 0f,
+                brush = brushType,
+                emoji = selectedEmoji
+            )
+        }
+    }
+
+    val commitPendingShape: () -> Unit = {
+        val pending = pendingShape
+        if (pending != null) {
+            val first = toSource(pending.rect.topLeft)
+            val last = toSource(pending.rect.bottomRight)
+            val anchors = listOf(
+                DrawPoint(first.x, first.y),
+                DrawPoint(last.x, last.y)
+            )
+            val emoji = pending.emoji
+            if (emoji != null) {
+                vm.commitStroke(
+                    DrawStroke(
+                        points = anchors,
+                        colorArgb = 0xFF000000L,
+                        width = 0f,
+                        tool = "emoji",
+                        emoji = emoji,
+                        rotation = pending.rotation
+                    ),
+                    canvasSize.width,
+                    canvasSize.height
+                )
+            } else {
+                vm.commitStroke(
+                    DrawStroke(
+                        points = anchors,
+                        colorArgb = pending.color
+                            .copy(alpha = pending.opacity)
+                            .toArgb()
+                            .toLong() and 0xFFFFFFFFL,
+                        width = pending.width,
+                        tool = "shape",
+                        brush = pending.brush.key,
+                        shape = pending.shape.key,
+                        filled = pending.filled && pending.shape.closed,
+                        segments = if (pending.shape.needsSegments) pending.segments else 0,
+                        rotation = pending.rotation
+                    ),
+                    canvasSize.width,
+                    canvasSize.height
+                )
+            }
+            pendingShape = null
+        }
+    }
 
     val commitFill: (Offset) -> Unit = { offset ->
         val point = toSource(offset)
@@ -385,21 +604,28 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
         ) {
             IconButton(
                 onClick = {
-                    if (isPlacingPhoto) {
-                        if (!isSavingPhoto) cancelPhotoPlacement()
-                    } else {
-                        vm.saveNow()
-                        onBack()
+                    when {
+                        pendingShape != null -> pendingShape = null
+                        isPlacingPhoto -> if (!isSavingPhoto) cancelPhotoPlacement()
+                        else -> {
+                            vm.saveNow()
+                            onBack()
+                        }
                     }
                 }
             ) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
             }
             Text(
-                text = if (isPlacingPhoto) "Colocar imagen" else "Dibujo",
+                text = when {
+                    isPlacingPhoto -> "Colocar imagen"
+                    pendingShape != null ->
+                        if (pendingShape?.emoji != null) "Colocar emoji" else "Colocar forma"
+                    else -> "Dibujo"
+                },
                 style = MaterialTheme.typography.titleMedium
             )
-            if (isPlacingPhoto) {
+            if (isPlacingPhoto || pendingShape != null) {
                 Spacer(Modifier.weight(1f))
             } else {
                 if (vm.roomCode != null) {
@@ -448,11 +674,94 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                     .clip(RoundedCornerShape(20.dp))
                     .background(backgroundColor)
                     .onSizeChanged { canvasSize = it }
-                    .pointerInput(isPlacingPhoto, tool, color, brushWidth, opacity) {
+                    .pointerInput(isPlacingPhoto, tool, pendingShape != null, color, brushWidth, opacity) {
                     if (isPlacingPhoto) {
                         detectTransformGestures { _, pan, zoom, _ ->
                             photoOffset += pan
                             photoScale = (photoScale * zoom).coerceIn(0.25f, 3f)
+                        }
+                    } else if (pendingShape != null) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val grabbed = pendingShape?.let {
+                                hitTestHandle(it, down.position, 20f * density)
+                            }
+                            down.consume()
+
+                            var lastCount = 0
+                            var prevCentroid = Offset.Zero
+                            var prevSpan = 0f
+                            var prevAngle = 0f
+
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val pressed = event.changes.filter { it.pressed }
+                                if (pressed.isEmpty()) break
+                                val current = pendingShape ?: break
+
+                                if (pressed.size >= 2) {
+                                    var centroid = Offset.Zero
+                                    var span = 0f
+                                    var angleSum = 0f
+                                    for (change in pressed) {
+                                        centroid += change.position
+                                    }
+                                    centroid = centroid / pressed.size.toFloat()
+                                    for (change in pressed) {
+                                        val vector = change.position - centroid
+                                        span += vector.getDistance()
+                                        angleSum += atan2(vector.y, vector.x)
+                                    }
+                                    span /= pressed.size.toFloat()
+                                    val angle = angleSum / pressed.size.toFloat()
+
+                                    if (lastCount < 2) {
+                                        prevCentroid = centroid
+                                        prevSpan = span
+                                        prevAngle = angle
+                                    } else {
+                                        val zoom = if (prevSpan > 0f) {
+                                            (span / prevSpan).coerceIn(0.5f, 2f)
+                                        } else {
+                                            1f
+                                        }
+                                        val pan = centroid - prevCentroid
+                                        var deltaDeg = Math.toDegrees(
+                                            (angle - prevAngle).toDouble()
+                                        ).toFloat()
+                                        deltaDeg = ((deltaDeg % 360f) + 540f) % 360f - 180f
+                                        val halfW = (current.rect.width / 2f * zoom)
+                                            .coerceAtLeast(12f * density)
+                                        val halfH = (current.rect.height / 2f * zoom)
+                                            .coerceAtLeast(12f * density)
+                                        val center = current.rect.center + pan
+                                        pendingShape = current.copy(
+                                            rect = Rect(
+                                                center.x - halfW,
+                                                center.y - halfH,
+                                                center.x + halfW,
+                                                center.y + halfH
+                                            ),
+                                            rotation = current.rotation + deltaDeg
+                                        )
+                                        prevCentroid = centroid
+                                        prevSpan = span
+                                        prevAngle = angle
+                                    }
+                                    lastCount = 2
+                                    pressed.forEach { it.consume() }
+                                } else {
+                                    val change = pressed.first()
+                                    val delta = change.position - change.previousPosition
+                                    pendingShape = if (grabbed != null) {
+                                        resizeShape(current, grabbed, delta, 12f * density)
+                                    } else {
+                                        current.copy(rect = current.rect.translate(delta))
+                                    }
+                                    lastCount = 1
+                                    change.consume()
+                                }
+                            }
                         }
                     } else {
                     when (tool) {
@@ -462,6 +771,14 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
 
                         DrawTool.Eyedropper -> detectTapGestures { offset ->
                             sampleColor(offset)
+                        }
+
+                        DrawTool.Shape -> detectTapGestures { offset ->
+                            placeShape(offset)
+                        }
+
+                        DrawTool.Emoji -> detectTapGestures { offset ->
+                            placeEmoji(offset)
                         }
 
                         DrawTool.Move -> detectTransformGestures { centroid, pan, zoom, _ ->
@@ -614,6 +931,97 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                         )
                     }
 
+                    pendingShape?.let { pending ->
+                        rotate(pending.rotation, pivot = pending.rect.center) {
+                            val emojiGlyph = pending.emoji
+                            if (emojiGlyph != null) {
+                                drawIntoCanvas { native ->
+                                    drawEmojiGlyph(
+                                        canvas = native.nativeCanvas,
+                                        emoji = emojiGlyph,
+                                        left = pending.rect.left,
+                                        top = pending.rect.top,
+                                        right = pending.rect.right,
+                                        bottom = pending.rect.bottom,
+                                        rotation = 0f
+                                    )
+                                }
+                            } else {
+                                val shapePath = shapeComposePath(
+                                    pending.shape,
+                                    pending.rect.topLeft,
+                                    pending.rect.bottomRight,
+                                    pending.segments
+                                )
+                                if (pending.filled && pending.shape.closed) {
+                                    drawPath(
+                                        path = shapePath,
+                                        color = pending.color.copy(alpha = pending.opacity)
+                                    )
+                                } else {
+                                    val cap = pending.brush.spec.cap.toComposeCap()
+                                    val join = pending.brush.spec.join.toComposeJoin()
+                                    val widthPx = pending.width * fitScale * viewScale
+                                    for (pass in pending.brush.spec.passes) {
+                                        val strokeColor = pending.color.copy(
+                                            alpha = pending.opacity * pass.alphaScale
+                                        )
+                                        val passWidth = widthPx * pass.widthScale
+                                        val dashEffect = if (pass.dashOn > 0f) {
+                                            PathEffect.dashPathEffect(
+                                                floatArrayOf(
+                                                    widthPx * pass.dashOn,
+                                                    widthPx * pass.dashOff
+                                                ),
+                                                0f
+                                            )
+                                        } else {
+                                            null
+                                        }
+                                        drawPath(
+                                            path = shapePath,
+                                            color = strokeColor,
+                                            style = StrokeStyle(
+                                                width = passWidth,
+                                                cap = cap,
+                                                join = join,
+                                                pathEffect = dashEffect
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                            drawRect(
+                                color = selectionColor.copy(alpha = 0.8f),
+                                topLeft = pending.rect.topLeft,
+                                size = pending.rect.size,
+                                style = StrokeStyle(
+                                    width = 1.5.dp.toPx(),
+                                    pathEffect = PathEffect.dashPathEffect(
+                                        floatArrayOf(8f, 6f),
+                                        0f
+                                    )
+                                )
+                            )
+                            val handleRadius = 4.5.dp.toPx()
+                            val corners = listOf(
+                                pending.rect.topLeft,
+                                pending.rect.topRight,
+                                pending.rect.bottomLeft,
+                                pending.rect.bottomRight
+                            )
+                            for (corner in corners) {
+                                drawCircle(Color.White, handleRadius, corner)
+                                drawCircle(
+                                    color = selectionColor,
+                                    radius = handleRadius,
+                                    center = corner,
+                                    style = StrokeStyle(width = 1.5.dp.toPx())
+                                )
+                            }
+                        }
+                    }
+
                     if (isPlacingPhoto && photo != null) {
                         val fit = min(
                             size.width / photo.width.toFloat(),
@@ -706,6 +1114,21 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
             if (isPlacingPhoto) {
                 Text(
                     text = "Arrastra para mover · Pellizca para acercar",
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp)
+                        .background(
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                            shape = RoundedCornerShape(20.dp)
+                        )
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            if (pendingShape != null) {
+                Text(
+                    text = "Arrastra: mover · Esquinas: tamaño · Pellizca: girar",
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 12.dp)
@@ -846,6 +1269,67 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                         )
                     }
                 }
+                if (!filled) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        BrushType.entries.forEach { candidate ->
+                            BrushButton(
+                                brush = candidate,
+                                color = color,
+                                selected = brushType == candidate,
+                                onClick = { brushType = candidate }
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (tool == DrawTool.Emoji) {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    EmojiCategories.forEachIndexed { index, category ->
+                        CategoryChip(
+                            label = category.label,
+                            selected = emojiCategoryIndex == index,
+                            onClick = { emojiCategoryIndex = index }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                val visibleEmojis = EmojiCategories[emojiCategoryIndex].emojis
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 42.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(150.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    items(visibleEmojis.size) { index ->
+                        val emoji = visibleEmojis[index]
+                        EmojiButton(
+                            emoji = emoji,
+                            selected = selectedEmoji == emoji,
+                            onClick = { selectedEmoji = emoji }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Toca el lienzo para colocar $selectedEmoji",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
             Spacer(Modifier.height(4.dp))
@@ -920,6 +1404,32 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                 Button(
                     onClick = confirmPhotoPlacement,
                     enabled = !isSavingPhoto,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Colocar")
+                }
+            }
+        }
+
+        if (pendingShape != null) {
+            Row(
+                modifier = Modifier
+                    .matchParentSize()
+                    .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .clickable(enabled = true, onClick = {})
+                    .padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { pendingShape = null },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Cancelar")
+                }
+                Button(
+                    onClick = commitPendingShape,
                     modifier = Modifier.weight(1f)
                 ) {
                     Text("Colocar")
@@ -1186,6 +1696,60 @@ private fun ShapeThumbnail(
 }
 
 @Composable
+private fun EmojiButton(
+    emoji: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val container = if (selected) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        Color.Transparent
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(12.dp))
+            .background(container)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text = emoji, fontSize = 22.sp)
+    }
+}
+
+@Composable
+private fun CategoryChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val container = if (selected) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant
+    }
+    val content = if (selected) {
+        MaterialTheme.colorScheme.onPrimary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        color = content,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(container)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    )
+}
+
+@Composable
 private fun FillToggle(
     filled: Boolean,
     enabled: Boolean,
@@ -1250,4 +1814,71 @@ private fun shapeComposePath(
         }
         if (shape.closed) close()
     }
+}
+
+/** Gira un vector [v] [degrees] grados alrededor del origen. */
+private fun rotateVector(v: Offset, degrees: Float): Offset {
+    if (degrees == 0f) return v
+    val radians = Math.toRadians(degrees.toDouble())
+    val cosA = cos(radians).toFloat()
+    val sinA = sin(radians).toFloat()
+    return Offset(v.x * cosA - v.y * sinA, v.x * sinA + v.y * cosA)
+}
+
+/** Devuelve la esquina (sx, sy) tocada, o null si [position] no está sobre un tirador. */
+private fun hitTestHandle(
+    shape: PendingShape,
+    position: Offset,
+    radius: Float
+): Pair<Float, Float>? {
+    val center = shape.rect.center
+    val halfW = shape.rect.width / 2f
+    val halfH = shape.rect.height / 2f
+    val corners = listOf(
+        Pair(-1f, -1f),
+        Pair(1f, -1f),
+        Pair(-1f, 1f),
+        Pair(1f, 1f)
+    )
+    for (corner in corners) {
+        val local = Offset(corner.first * halfW, corner.second * halfH)
+        val screen = center + rotateVector(local, shape.rotation)
+        if ((position - screen).getDistance() <= radius) return corner
+    }
+    return null
+}
+
+/**
+ * Redimensiona la forma arrastrando la esquina [handle] por [screenDelta].
+ * La esquina opuesta permanece fija, como en Paint.
+ */
+private fun resizeShape(
+    shape: PendingShape,
+    handle: Pair<Float, Float>,
+    screenDelta: Offset,
+    minHalf: Float
+): PendingShape {
+    val sx = handle.first
+    val sy = handle.second
+    val deltaLocal = rotateVector(screenDelta, -shape.rotation)
+    val oldHalfW = shape.rect.width / 2f
+    val oldHalfH = shape.rect.height / 2f
+    val newHalfW = (oldHalfW + sx * deltaLocal.x / 2f).coerceAtLeast(minHalf)
+    val newHalfH = (oldHalfH + sy * deltaLocal.y / 2f).coerceAtLeast(minHalf)
+
+    val oppositeLocal = Offset(-sx * oldHalfW, -sy * oldHalfH)
+    val oppositeScreen = shape.rect.center + rotateVector(oppositeLocal, shape.rotation)
+    val newCenter = oppositeScreen + rotateVector(
+        Offset(sx * newHalfW, sy * newHalfH),
+        shape.rotation
+    )
+
+    return shape.copy(
+        rect = Rect(
+            newCenter.x - newHalfW,
+            newCenter.y - newHalfH,
+            newCenter.x + newHalfW,
+            newCenter.y + newHalfH
+        )
+    )
 }

@@ -34,7 +34,8 @@ enum class ShapeType(
     Arrow("arrow", "Flecha", closed = false, needsSegments = false),
     Polygon("polygon", "Polígono", closed = true, needsSegments = true),
     Star("star", "Estrella", closed = true, needsSegments = true),
-    Heart("heart", "Corazón", closed = true, needsSegments = false);
+    Heart("heart", "Corazón", closed = true, needsSegments = false),
+    Crescent("crescent", "Luna", closed = true, needsSegments = false);
 
     companion object {
         fun fromKey(key: String?): ShapeType? = entries.firstOrNull { it.key == key }
@@ -96,6 +97,8 @@ fun ShapeType.outline(a: DrawPoint, b: DrawPoint, segments: Int): List<DrawPoint
         }
 
         ShapeType.Heart -> heart(cx, cy, width, height)
+
+        ShapeType.Crescent -> crescent(left, top, right, bottom)
     }
 }
 
@@ -188,6 +191,47 @@ private fun heart(cx: Float, cy: Float, width: Float, height: Float): List<DrawP
             DrawPoint(
                 cx + x * (width / 2f),
                 cy - (y + 6f) * (height / 22f)
+            )
+        )
+    }
+    return result
+}
+
+/**
+ * Media luna: dos arcos que comparten los extremos (los "cuernos") y abultan
+ * hacia la izquierda con distinta curvatura. El arco exterior llega al borde
+ * izquierdo; el interior deja un grosor de ~40 % del ancho.
+ */
+private fun crescent(
+    left: Float,
+    top: Float,
+    right: Float,
+    bottom: Float
+): List<DrawPoint> {
+    val cy = (top + bottom) / 2f
+    val width = right - left
+    val a = DrawPoint(right, top)
+    val b = DrawPoint(right, bottom)
+    val outer = quadBezier(a, DrawPoint(left - width, cy), b, 40)
+    val inner = quadBezier(b, DrawPoint(left - width * 0.2f, cy), a, 40)
+    return outer + inner.subList(1, inner.size - 1)
+}
+
+/** Puntos de una curva de Bézier cuadrática, incluidos ambos extremos. */
+private fun quadBezier(
+    p0: DrawPoint,
+    control: DrawPoint,
+    p1: DrawPoint,
+    samples: Int
+): List<DrawPoint> {
+    val result = ArrayList<DrawPoint>(samples + 1)
+    for (i in 0..samples) {
+        val t = i.toFloat() / samples
+        val mt = 1f - t
+        result.add(
+            DrawPoint(
+                mt * mt * p0.x + 2f * mt * t * control.x + t * t * p1.x,
+                mt * mt * p0.y + 2f * mt * t * control.y + t * t * p1.y
             )
         )
     }

@@ -4,6 +4,7 @@ import com.apppao.couplecanvas.model.DrawPoint
 import com.apppao.couplecanvas.model.ShapeType
 import com.apppao.couplecanvas.model.outline
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ShapeGeometryTest {
@@ -21,6 +22,7 @@ class ShapeGeometryTest {
         assertEquals(64, ShapeType.Heart.outline(a, b, 0).size)
         assertEquals(6, ShapeType.Polygon.outline(a, b, 6).size)
         assertEquals(10, ShapeType.Star.outline(a, b, 5).size)
+        assertTrue(ShapeType.Crescent.outline(a, b, 0).size > 20)
     }
 
     @Test

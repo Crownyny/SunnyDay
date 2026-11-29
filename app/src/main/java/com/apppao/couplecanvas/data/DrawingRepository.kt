@@ -11,6 +11,7 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.util.Base64
+import com.apppao.couplecanvas.model.BrushPass
 import com.apppao.couplecanvas.model.BrushType
 import com.apppao.couplecanvas.model.Cap
 import com.apppao.couplecanvas.model.DrawPoint
@@ -509,47 +510,105 @@ class DrawingRepository(private val context: Context) {
         val points = stroke.points
         if (points.isEmpty()) return
 
+        if (stroke.tool == "emoji") {
+            val emoji = stroke.emoji
+            if (!emoji.isNullOrEmpty()) {
+                val a = points.first()
+                val b = points.getOrElse(1) { a }
+                drawEmojiGlyph(
+                    canvas = canvas,
+                    emoji = emoji,
+                    left = minOf(a.x, b.x),
+                    top = minOf(a.y, b.y),
+                    right = maxOf(a.x, b.x),
+                    bottom = maxOf(a.y, b.y),
+                    rotation = stroke.rotation
+                )
+            }
+            return
+        }
+
         val shape = shapeOf(stroke)
         val brush = BrushType.fromKey(stroke.brush)
         val baseColor = if (stroke.eraser) backgroundColor else stroke.colorArgb.toInt()
         val baseWidth = if (stroke.eraser) stroke.width * 3f else stroke.width
 
-        // Relleno de una forma cerrada: una sola pasada sólida, sin pincel.
-        if (shape != null && shape.closed && stroke.filled && !stroke.eraser) {
-            paint.style = Paint.Style.FILL
-            paint.color = baseColor
-            canvas.drawPath(shapePath(shape, points, stroke.segments), paint)
-            paint.style = Paint.Style.STROKE
+        if (shape != null) {
+            drawShape(canvas, paint, stroke, shape, points, brush, baseColor, baseWidth)
             return
         }
 
-        val shapeOutline = shape?.let { shapePath(it, points, stroke.segments) }
-        val freehand = if (shape == null && points.size > 1) freehandPath(points) else null
-        val singleDot = shape == null && points.size == 1
+        val freehand = if (points.size > 1) freehandPath(points) else null
+        val singleDot = points.size == 1
 
         for (pass in brush.spec.passes) {
-            paint.color = scaledAlpha(baseColor, pass.alphaScale)
-            paint.strokeWidth = baseWidth * pass.widthScale
-            paint.strokeCap = brush.spec.cap.toAndroidCap()
-            paint.strokeJoin = brush.spec.join.toAndroidJoin()
-            paint.pathEffect = if (pass.dashOn > 0f) {
-                DashPathEffect(
-                    floatArrayOf(baseWidth * pass.dashOn, baseWidth * pass.dashOff),
-                    0f
-                )
-            } else {
-                null
-            }
-
+            applyBrushPass(paint, brush, baseColor, baseWidth, pass)
             when {
                 singleDot -> canvas.drawCircle(
                     points[0].x, points[0].y, paint.strokeWidth / 2f, paint
                 )
-                shapeOutline != null -> canvas.drawPath(shapeOutline, paint)
                 freehand != null -> canvas.drawPath(freehand, paint)
             }
         }
         paint.pathEffect = null
+    }
+
+    private fun drawShape(
+        canvas: Canvas,
+        paint: Paint,
+        stroke: Stroke,
+        shape: ShapeType,
+        points: List<DrawPoint>,
+        brush: BrushType,
+        baseColor: Int,
+        baseWidth: Float
+    ) {
+        val a = points.first()
+        val b = points.getOrElse(1) { a }
+        val centerX = (a.x + b.x) / 2f
+        val centerY = (a.y + b.y) / 2f
+        val path = shapePath(shape, points, stroke.segments)
+
+        canvas.save()
+        if (stroke.rotation != 0f) {
+            canvas.rotate(stroke.rotation, centerX, centerY)
+        }
+
+        if (shape.closed && stroke.filled && !stroke.eraser) {
+            paint.style = Paint.Style.FILL
+            paint.color = baseColor
+            canvas.drawPath(path, paint)
+            paint.style = Paint.Style.STROKE
+        } else {
+            for (pass in brush.spec.passes) {
+                applyBrushPass(paint, brush, baseColor, baseWidth, pass)
+                canvas.drawPath(path, paint)
+            }
+        }
+
+        paint.pathEffect = null
+        canvas.restore()
+    }
+
+    private fun applyBrushPass(
+        paint: Paint,
+        brush: BrushType,
+        baseColor: Int,
+        baseWidth: Float,
+        pass: BrushPass
+    ) {
+        paint.color = scaledAlpha(baseColor, pass.alphaScale)
+        paint.strokeWidth = baseWidth * pass.widthScale
+        paint.strokeCap = brush.spec.cap.toAndroidCap()
+        paint.strokeJoin = brush.spec.join.toAndroidJoin()
+        paint.pathEffect = if (pass.dashOn > 0f) {
+            DashPathEffect(
+                floatArrayOf(baseWidth * pass.dashOn, baseWidth * pass.dashOff),
+                0f
+            )
+        } else {
+            null
+        }
     }
 
     /** Resuelve la forma de un trazo, incluyendo las claves heredadas line/rect/ellipse. */
@@ -613,4 +672,38 @@ class DrawingRepository(private val context: Context) {
         }
         return pngFile
     }
+}
+
+/**
+ * Dibuja un emoji ajustado a la caja [left, top, right, bottom], centrado y
+ * opcionalmente rotado [rotation] grados alrededor del centro de la caja.
+ */
+fun drawEmojiGlyph(
+    canvas: Canvas,
+    emoji: String,
+    left: Float,
+    top: Float,
+    right: Float,
+    bottom: Float,
+    rotation: Float
+) {
+    val width = right - left
+    val height = bottom - top
+    if (width <= 0f || height <= 0f) return
+
+    val centerX = (left + right) / 2f
+    val centerY = (top + bottom) / 2f
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        textAlign = Paint.Align.CENTER
+        textSize = minOf(width, height) * 0.92f
+    }
+
+    canvas.save()
+    if (rotation != 0f) {
+        canvas.rotate(rotation, centerX, centerY)
+    }
+    val baseline = centerY - (paint.ascent() + paint.descent()) / 2f
+    canvas.drawText(emoji, centerX, baseline, paint)
+    canvas.restore()
 }

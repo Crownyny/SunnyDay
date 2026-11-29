@@ -19,6 +19,8 @@ data class Stroke(
     val shape: String = "rect",
     val filled: Boolean = false,
     val segments: Int = 0,
+    val rotation: Float = 0f,
+    val emoji: String? = null,
     val imageBase64: String? = null,
     val imageScale: Float = 1f,
     val imageOffsetX: Float = 0f,

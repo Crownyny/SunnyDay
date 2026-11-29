@@ -44,7 +44,16 @@ class DrawingSerializationTest {
                     tool = "shape",
                     shape = "star",
                     filled = true,
-                    segments = 5
+                    segments = 5,
+                    rotation = 30f
+                ),
+                Stroke(
+                    points = listOf(DrawPoint(20f, 20f), DrawPoint(30f, 30f)),
+                    colorArgb = 0xFF000000L,
+                    width = 0f,
+                    tool = "emoji",
+                    emoji = "😍",
+                    rotation = 15f
                 )
             )
         )
