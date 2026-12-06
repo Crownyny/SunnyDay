@@ -34,6 +34,7 @@ import com.apppao.couplecanvas.sync.SupabaseApi
 import com.apppao.couplecanvas.sync.SyncBookkeeping
 import com.apppao.couplecanvas.sync.SyncManager
 import com.apppao.couplecanvas.sync.SyncStatus
+import com.apppao.couplecanvas.sync.ViewportRect
 import com.apppao.couplecanvas.sync.downloadImageBytes
 import com.apppao.couplecanvas.widget.PaoWidgetProvider
 import kotlinx.coroutines.Dispatchers
@@ -137,6 +138,14 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
             null -> deviceId
         }
 
+    /** Nombre de la otra persona, para etiquetar su vista en el lienzo. */
+    val peerLabel: String
+        get() = when (profile) {
+            AppProfile.Yo -> AppProfile.Pao.label
+            AppProfile.Pao -> AppProfile.Yo.label
+            null -> "Pareja"
+        }
+
     /**
      * Identificador de Pao cuando su teléfono trae el mismo device_id que el
      * del dueño (por ejemplo, datos restaurados desde un respaldo).
@@ -169,6 +178,14 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         private set
 
     var syncStatus by mutableStateOf(SyncStatus.Disconnected)
+        private set
+
+    /** Último encuadre recibido de la otra persona (fracciones del lienzo). */
+    var peerViewport by mutableStateOf<ViewportRect?>(null)
+        private set
+
+    /** Momento (ms) en que se recibió [peerViewport], para descartarlo si es viejo. */
+    var peerViewportAt by mutableStateOf(0L)
         private set
 
     var persistenceAvailable by mutableStateOf(true)
@@ -245,6 +262,11 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
                 override fun onRemoteStroke(stroke: Stroke) = applyRemoteStroke(stroke)
                 override fun onRemoteUndo(strokeId: String) = applyRemoteUndo(strokeId)
                 override fun onRemoteClear() = applyRemoteClear()
+
+                override fun onRemoteViewport(viewport: ViewportRect) {
+                    peerViewport = viewport
+                    peerViewportAt = System.currentTimeMillis()
+                }
 
                 override fun onStatus(status: SyncStatus) {
                     syncStatus = status
@@ -376,6 +398,11 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         val code = (1..8).map { alphabet.random() }.joinToString("")
         connectRoom(code)
         return code
+    }
+
+    /** Comparte el encuadre visible con la otra persona (efímero, sin persistir). */
+    fun sendViewport(viewport: ViewportRect) {
+        syncManager.sendViewport(viewport)
     }
 
     fun render(drawing: Drawing, width: Int, height: Int) =

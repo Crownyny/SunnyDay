@@ -55,6 +55,7 @@ import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.FormatColorFill
 import androidx.compose.material.icons.filled.LineWeight
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Opacity
 import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material3.Icon
@@ -117,7 +118,9 @@ import com.apppao.couplecanvas.model.StrokeTool
 import com.apppao.couplecanvas.model.isTool
 import com.apppao.couplecanvas.model.outline
 import com.apppao.couplecanvas.sync.SyncStatus
+import com.apppao.couplecanvas.sync.ViewportRect
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
@@ -356,6 +359,64 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
         } else {
             foregroundPreview = null
         }
+    }
+
+    // Comparte el encuadre visible con la otra persona (solo si hay sala).
+    LaunchedEffect(canvasSize, drawing) {
+        if (vm.roomCode == null || canvasSize.width <= 8 || canvasSize.height <= 8) {
+            return@LaunchedEffect
+        }
+        var lastOffset = Offset.Unspecified
+        var lastScale = -1f
+        var lastSentAt = 0L
+        while (true) {
+            val offset = viewOffset
+            val scale = viewScale
+            val changed = offset != lastOffset || scale != lastScale
+            val now = System.currentTimeMillis()
+            if (changed || now - lastSentAt >= 2_000L) {
+                lastOffset = offset
+                lastScale = scale
+                lastSentAt = now
+                val topLeft = toSource(Offset(0f, 0f))
+                val bottomRight = toSource(
+                    Offset(canvasSize.width.toFloat(), canvasSize.height.toFloat())
+                )
+                val frac = viewportFractions(
+                    topLeftSource = topLeft,
+                    bottomRightSource = bottomRight,
+                    sourceWidth = sourceWidth.toFloat(),
+                    sourceHeight = sourceHeight.toFloat()
+                )
+                vm.sendViewport(ViewportRect(frac.left, frac.top, frac.right, frac.bottom))
+            }
+            delay(160)
+        }
+    }
+
+    // Encuadre de la otra persona en coordenadas de pantalla (si sigue fresco).
+    val peerViewport = vm.peerViewport
+    val peerViewportColor = Color(0xFF2F80ED)
+    val peerViewportScreen: Rect? = peerViewport?.let { vp ->
+        if (System.currentTimeMillis() - vm.peerViewportAt >= 5_000L) return@let null
+        val left = vp.left * sourceWidth
+        val top = vp.top * sourceHeight
+        val right = vp.right * sourceWidth
+        val bottom = vp.bottom * sourceHeight
+        val topLeft = Offset(
+            viewOffset.x + (fitOffsetX + left * fitScale) * viewScale,
+            viewOffset.y + (fitOffsetY + top * fitScale) * viewScale
+        )
+        val bottomRight = Offset(
+            viewOffset.x + (fitOffsetX + right * fitScale) * viewScale,
+            viewOffset.y + (fitOffsetY + bottom * fitScale) * viewScale
+        )
+        Rect(
+            left = minOf(topLeft.x, bottomRight.x),
+            top = minOf(topLeft.y, bottomRight.y),
+            right = maxOf(topLeft.x, bottomRight.x),
+            bottom = maxOf(topLeft.y, bottomRight.y)
+        )
     }
 
     val saveResult: (Boolean) -> Unit = { ok ->
@@ -671,6 +732,32 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                                 }
                             )
                     )
+                }
+                if (peerViewportScreen != null) {
+                    IconButton(onClick = {
+                        val vp = vm.peerViewport
+                        if (vp != null) {
+                            val sourceRect = Rect(
+                                vp.left * sourceWidth,
+                                vp.top * sourceHeight,
+                                vp.right * sourceWidth,
+                                vp.bottom * sourceHeight
+                            )
+                            val focus = focusOnSourceRect(
+                                sourceRect = sourceRect,
+                                fitOffset = Offset(fitOffsetX, fitOffsetY),
+                                fitScale = fitScale,
+                                boardSize = canvasSize
+                            )
+                            viewOffset = focus.offset
+                            viewScale = focus.scale
+                        }
+                    }) {
+                        Icon(
+                            Icons.Default.MyLocation,
+                            contentDescription = "Centrar en la vista de ${vm.peerLabel}"
+                        )
+                    }
                 }
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = { vm.undo() }) {
@@ -1249,6 +1336,37 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                     }
                 }
                 }
+                peerViewportScreen?.let { rect ->
+                    drawRect(
+                        color = peerViewportColor.copy(alpha = 0.9f),
+                        topLeft = rect.topLeft,
+                        size = rect.size,
+                        style = StrokeStyle(
+                            width = 2.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(
+                                floatArrayOf(10f, 8f),
+                                0f
+                            )
+                        )
+                    )
+                }
+            }
+            peerViewportScreen?.let { rect ->
+                Text(
+                    text = vm.peerLabel,
+                    modifier = Modifier
+                        .offset {
+                            IntOffset(
+                                (rect.left + 4.dp.toPx()).roundToInt(),
+                                (rect.top + 4.dp.toPx()).roundToInt()
+                            )
+                        }
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(peerViewportColor)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White
+                )
             }
             if (isPlacingPhoto) {
                 Text(

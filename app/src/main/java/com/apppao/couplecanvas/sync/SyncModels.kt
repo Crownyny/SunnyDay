@@ -10,11 +10,20 @@ enum class SyncStatus {
 }
 
 @Serializable
+data class ViewportRect(
+    val left: Float = 0f,
+    val top: Float = 0f,
+    val right: Float = 1f,
+    val bottom: Float = 1f
+)
+
+@Serializable
 data class SyncMessage(
     val type: String,
     val origin: String = "",
     val stroke: Stroke? = null,
-    val strokeId: String? = null
+    val strokeId: String? = null,
+    val viewport: ViewportRect? = null
 )
 
 /**

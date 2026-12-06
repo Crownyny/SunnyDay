@@ -25,6 +25,7 @@ class SyncManager(
         fun onRemoteStroke(stroke: Stroke)
         fun onRemoteUndo(strokeId: String)
         fun onRemoteClear()
+        fun onRemoteViewport(viewport: ViewportRect)
         fun onStatus(status: SyncStatus)
     }
 
@@ -210,6 +211,11 @@ class SyncManager(
         enqueue(WriteRequest.Clear(current))
     }
 
+    /** Envía el encuadre visible; es efímero y no se persiste. */
+    fun sendViewport(viewport: ViewportRect) {
+        realtime?.send(SyncMessage(type = SyncMessageType.Viewport.key, viewport = viewport))
+    }
+
     fun startDay(marker: Stroke, onResult: ((Boolean) -> Unit)? = null) {
         val current = api
         if (current == null) {
@@ -236,6 +242,8 @@ class SyncManager(
                 SyncMessageType.Stroke -> message.stroke?.let(listener::onRemoteStroke)
                 SyncMessageType.Undo -> message.strokeId?.let(listener::onRemoteUndo)
                 SyncMessageType.Clear -> listener.onRemoteClear()
+                SyncMessageType.Viewport ->
+                    message.viewport?.let(listener::onRemoteViewport)
                 else -> Unit
             }
         }
