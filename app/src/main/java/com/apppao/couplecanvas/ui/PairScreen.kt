@@ -182,7 +182,7 @@ fun PairScreen(vm: PaoViewModel, onBack: () -> Unit) {
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "Elige Julio o Pao. Cada uno solo puede editar sus propios mensajes.",
+            text = "Elige quién usa este teléfono. Cada uno solo puede editar sus propios mensajes.",
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.height(10.dp))
@@ -194,7 +194,7 @@ fun PairScreen(vm: PaoViewModel, onBack: () -> Unit) {
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Text(option.label)
+                        Text(vm.nameFor(option))
                     }
                 } else {
                     OutlinedButton(
@@ -202,7 +202,7 @@ fun PairScreen(vm: PaoViewModel, onBack: () -> Unit) {
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Text(option.label)
+                        Text(vm.nameFor(option))
                     }
                 }
                 if (option != AppProfile.entries.last()) {
@@ -212,9 +212,39 @@ fun PairScreen(vm: PaoViewModel, onBack: () -> Unit) {
         }
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "En este teléfono: ${vm.profile?.label ?: "sin elegir"}",
+            text = "En este teléfono: ${vm.profile?.let { vm.nameFor(it) } ?: "sin elegir"}",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.primary
+        )
+
+        Spacer(Modifier.height(20.dp))
+
+        Text(
+            text = "Nombres",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "Así apareceréis en la app (por ejemplo, en el encuadre compartido).",
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(8.dp))
+        val isPao = vm.profile == AppProfile.Pao
+        OutlinedTextField(
+            value = if (isPao) vm.namePao else vm.nameYo,
+            onValueChange = { if (isPao) vm.updateNamePao(it) else vm.updateNameYo(it) },
+            label = { Text("Tu nombre") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = if (isPao) vm.nameYo else vm.namePao,
+            onValueChange = { if (isPao) vm.updateNameYo(it) else vm.updateNamePao(it) },
+            label = { Text("Nombre de tu pareja") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
         )
 
         if (!vm.persistenceAvailable) {
@@ -296,11 +326,11 @@ fun PairScreen(vm: PaoViewModel, onBack: () -> Unit) {
     pendingProfile?.let { option ->
         AlertDialog(
             onDismissRequest = { pendingProfile = null },
-            title = { Text("¿Este teléfono es de ${option.label}?") },
+            title = { Text("¿Este teléfono es de ${vm.nameFor(option)}?") },
             text = {
                 Text(
-                    "Los mensajes que escribas se guardarán como de ${option.label}. " +
-                        "Solo ${option.label} podrá editarlos o borrarlos."
+                    "Los mensajes que escribas se guardarán como de ${vm.nameFor(option)}. " +
+                        "Solo ${vm.nameFor(option)} podrá editarlos o borrarlos."
                 )
             },
             confirmButton = {
@@ -310,7 +340,7 @@ fun PairScreen(vm: PaoViewModel, onBack: () -> Unit) {
                         pendingProfile = null
                     }
                 ) {
-                    Text("Sí, soy ${option.label}")
+                    Text("Sí, soy ${vm.nameFor(option)}")
                 }
             },
             dismissButton = {

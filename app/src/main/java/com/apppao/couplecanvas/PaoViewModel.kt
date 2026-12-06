@@ -62,8 +62,8 @@ enum class WallpaperTarget(val key: String) {
 
 /** Identidad elegida en este teléfono: separa los mensajes de cada persona. */
 enum class AppProfile(val key: String, val label: String) {
-    Yo("yo", "Julio"),
-    Pao("pao", "Pao");
+    Yo("yo", "Yo"),
+    Pao("pao", "Pareja");
 
     companion object {
         /** Autor histórico de las 62 frases y de los mensajes del dueño. */
@@ -140,11 +140,34 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Nombre de la otra persona, para etiquetar su vista en el lienzo. */
     val peerLabel: String
-        get() = when (profile) {
-            AppProfile.Yo -> AppProfile.Pao.label
-            AppProfile.Pao -> AppProfile.Yo.label
-            null -> "Pareja"
+        get() = partnerName
+
+    /** Nombres editables de cada identidad (sin nombres fijos por defecto). */
+    var nameYo by mutableStateOf(preferences.getString("name_yo", "Yo") ?: "Yo")
+        private set
+    var namePao by mutableStateOf(preferences.getString("name_pao", "Pareja") ?: "Pareja")
+        private set
+
+    fun nameFor(profile: AppProfile): String =
+        (if (profile == AppProfile.Pao) namePao else nameYo).ifBlank {
+            if (profile == AppProfile.Pao) "Pareja" else "Yo"
         }
+
+    val myName: String
+        get() = nameFor(profile ?: AppProfile.Yo)
+
+    val partnerName: String
+        get() = nameFor(if (profile == AppProfile.Pao) AppProfile.Yo else AppProfile.Pao)
+
+    fun updateNameYo(value: String) {
+        nameYo = value.take(24)
+        preferences.edit().putString("name_yo", nameYo).apply()
+    }
+
+    fun updateNamePao(value: String) {
+        namePao = value.take(24)
+        preferences.edit().putString("name_pao", namePao).apply()
+    }
 
     /**
      * Identificador de Pao cuando su teléfono trae el mismo device_id que el
@@ -195,6 +218,14 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         private set
 
     var recentColors by mutableStateOf(loadRecentColors())
+        private set
+
+    /** Último zoom/paneo usado en el lienzo, para restaurarlo al volver a entrar. */
+    var canvasViewOffsetX by mutableStateOf(preferences.getFloat("canvas_view_x", 0f))
+        private set
+    var canvasViewOffsetY by mutableStateOf(preferences.getFloat("canvas_view_y", 0f))
+        private set
+    var canvasViewScale by mutableStateOf(preferences.getFloat("canvas_view_scale", 1f))
         private set
 
     var autoWallpaper by mutableStateOf(preferences.getBoolean("auto_wallpaper", false))
@@ -406,6 +437,22 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     /** Comparte el encuadre visible con la otra persona (efímero, sin persistir). */
     fun sendViewport(viewport: ViewportRect) {
         syncManager.sendViewport(viewport)
+    }
+
+    /** Actualiza en memoria el último zoom/paneo del lienzo. */
+    fun updateCanvasView(offsetX: Float, offsetY: Float, scale: Float) {
+        canvasViewOffsetX = offsetX
+        canvasViewOffsetY = offsetY
+        canvasViewScale = scale
+    }
+
+    /** Guarda el último zoom/paneo del lienzo para la próxima entrada. */
+    fun saveCanvasView() {
+        preferences.edit()
+            .putFloat("canvas_view_x", canvasViewOffsetX)
+            .putFloat("canvas_view_y", canvasViewOffsetY)
+            .putFloat("canvas_view_scale", canvasViewScale)
+            .apply()
     }
 
     fun render(drawing: Drawing, width: Int, height: Int) =

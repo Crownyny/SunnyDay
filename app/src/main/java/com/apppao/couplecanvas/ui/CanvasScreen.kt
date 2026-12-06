@@ -67,6 +67,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -273,8 +274,10 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
     val currentPoints = remember { mutableStateListOf<Offset>() }
     var showColorPicker by remember { mutableStateOf(false) }
     var showMore by remember { mutableStateOf(false) }
-    var viewOffset by remember { mutableStateOf(Offset.Zero) }
-    var viewScale by remember { mutableFloatStateOf(1f) }
+    var viewOffset by remember {
+        mutableStateOf(Offset(vm.canvasViewOffsetX, vm.canvasViewOffsetY))
+    }
+    var viewScale by remember { mutableFloatStateOf(vm.canvasViewScale.coerceIn(0.25f, 5f)) }
     var lastCanvasSize by remember { mutableStateOf(IntSize.Zero) }
 
     var pendingPhoto by remember { mutableStateOf<Bitmap?>(null) }
