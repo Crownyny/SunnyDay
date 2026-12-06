@@ -4,6 +4,7 @@ import com.apppao.couplecanvas.model.Drawing
 import com.apppao.couplecanvas.model.HistoryRecord
 import com.apppao.couplecanvas.model.Stroke
 import com.apppao.couplecanvas.model.TitleMessage
+import com.apppao.couplecanvas.model.forSync
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
@@ -58,15 +59,48 @@ class SupabaseApi(
         }
     }
 
+    /**
+     * Estado actual de la sala con su secuencia de servidor, ordenado por `seq`.
+     * Devuelve los trazos con `Stroke.seq` ya asignado (0 si el servidor no lo
+     * informa). Sustituye a [fetchStrokes] para el orden definitivo.
+     *
+     * Si la función `pao_get_strokes_seq` aún no existe (SQL sin ejecutar),
+     * cae a [fetchStrokes] sin secuencia para no romper el rollout.
+     */
+    suspend fun fetchStrokesSeq(): List<Stroke> {
+        val body = buildJsonObject { put("p_room", room) }
+        val request = requestBuilder("pao_get_strokes_seq")
+            .post(body.toString().toRequestBody(jsonMedia))
+            .build()
+
+        val result = withContext(Dispatchers.IO) {
+            client.newCall(request).execute().use { response ->
+                if (response.code == 404) return@use null
+                if (!response.isSuccessful) {
+                    error("pao_get_strokes_seq HTTP ${response.code}: ${response.body?.string()}")
+                }
+                val text = response.body?.string().orEmpty()
+                if (text.isBlank()) {
+                    emptyList()
+                } else {
+                    json.decodeFromString(ListSerializer(SequencedStroke.serializer()), text)
+                        .map { it.payload.copy(seq = it.seq) }
+                }
+            }
+        }
+        return result ?: fetchStrokes()
+    }
+
     suspend fun addStroke(stroke: Stroke) {
+        val sync = stroke.forSync()
         postRpc(
             "pao_add_stroke",
             buildJsonObject {
                 put("p_room", room)
-                put("p_id", stroke.id)
-                put("p_sender", stroke.sender)
-                put("p_payload", json.encodeToJsonElement(Stroke.serializer(), stroke))
-                put("p_created_at", stroke.createdAt)
+                put("p_id", sync.id)
+                put("p_sender", sync.sender)
+                put("p_payload", json.encodeToJsonElement(Stroke.serializer(), sync))
+                put("p_created_at", sync.createdAt)
             }
         )
     }
@@ -118,16 +152,45 @@ class SupabaseApi(
     }
 
     suspend fun saveHistory(record: HistoryRecord) {
+        // Las imágenes ya subidas a Storage viajan como URL, no como base64.
+        val lightPayload = record.payload.copy(
+            strokes = record.payload.strokes.map { it.forSync() }
+        )
         postRpc(
             "pao_save_history",
             buildJsonObject {
                 put("p_room", room)
                 put("p_day", record.day)
                 put("p_author", record.author)
-                put("p_payload", json.encodeToJsonElement(Drawing.serializer(), record.payload))
+                put("p_payload", json.encodeToJsonElement(Drawing.serializer(), lightPayload))
                 put("p_created_at", record.createdAt)
             }
         )
+    }
+
+    /**
+     * Sube una imagen al bucket público `pao-images` y devuelve su URL pública.
+     * Devuelve `null` si falla (el llamador cae al envío por base64), para no
+     * romper la sincronización si el bucket aún no existe.
+     */
+    suspend fun uploadImage(path: String, bytes: ByteArray): String? = withContext(Dispatchers.IO) {
+        val uploadUrl = "$baseUrl/storage/v1/object/pao-images/$path"
+        val request = Request.Builder()
+            .url(uploadUrl)
+            .header("apikey", apiKey)
+            .header("Authorization", "Bearer $apiKey")
+            .header("x-upsert", "true")
+            .post(bytes.toRequestBody("image/jpeg".toMediaType()))
+            .build()
+        runCatching {
+            client.newCall(request).execute().use { response ->
+                if (response.isSuccessful) {
+                    "$baseUrl/storage/v1/object/public/pao-images/$path"
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
     }
 
     suspend fun fetchHistoryDays(): List<String> = withContext(Dispatchers.IO) {
@@ -229,3 +292,14 @@ class SupabaseApi(
             .header("apikey", apiKey)
             .header("Authorization", "Bearer $apiKey")
 }
+
+/**
+ * Descarga una imagen pública (p. ej. de Supabase Storage) por su URL.
+ * Es bloqueante: debe llamarse desde un contexto de IO.
+ */
+fun downloadImageBytes(url: String): ByteArray? = runCatching {
+    val connection = java.net.URL(url).openConnection()
+    connection.connectTimeout = 15_000
+    connection.readTimeout = 30_000
+    connection.getInputStream().use { it.readBytes() }
+}.getOrNull()

@@ -2,6 +2,22 @@
 
 Historial de versiones de SunnyDay. El formato se inspira en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el versionado sigue las reglas de [`VERSIONAMIENTO.md`](VERSIONAMIENTO.md).
 
+## [0.13.1] — 2026-12-06 · versionCode 29
+
+### Corregido
+- **Solapamiento y sobrescritura de trazos**: el orden de dibujo usa la secuencia del servidor (`seq`) en vez del reloj del cliente, y se elimina la sincronización de estado-completo entre pares que podía «resucitar» trazos borrados.
+- **Borrado durable**: `undo`, `clear` y el reinicio diario marcan el trazo como eliminado (lápida) en el servidor en lugar de borrarlo físicamente.
+- **«Limpiar» no resucita el lienzo**: el fetch del historial espera a que se procesen las escrituras pendientes (por ejemplo, un `clear`) para no leer un estado anterior y volver a mostrar los trazos viejos. El `clear` además se reintenta si falla.
+- **Egress**: las fotos se suben a Supabase Storage y el trazo viaja solo con la URL; el historial se descarga de forma incremental.
+
+### Añadido
+- Botón para **copiar el código de sala** (Pareja), para guardarlo antes de reinstalar.
+- Reglas de respaldo que excluyen los archivos grandes para que el `room_code` se respalde de forma fiable.
+
+### Notas
+- Compatible entre versiones: un teléfono con la versión anterior y otro con la nueva pueden convivir.
+- Requiere ejecutar el SQL de [`FASE2-SYNC.md`](FASE2-SYNC.md) (§4.2 y §4.4) en Supabase.
+
 ## [0.13.0] — 2026-11-29 · versionCode 28
 
 ### Añadido

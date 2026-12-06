@@ -26,13 +26,13 @@ class SupabaseRealtime(
     projectUrl: String,
     apiKey: String,
     roomCode: String,
-    private val deviceId: String,
+    private val peerId: String,
     private val onMessage: (SyncMessage) -> Unit,
     private val onStatus: (SyncStatus) -> Unit
 ) {
     private val topic = "realtime:pao-$roomCode"
     private val client = OkHttpClient.Builder()
-        .pingInterval(20, TimeUnit.SECONDS)
+        .pingInterval(60, TimeUnit.SECONDS)
         .build()
     private val handler = Handler(Looper.getMainLooper())
     private val json = Json { ignoreUnknownKeys = true }
@@ -68,16 +68,16 @@ class SupabaseRealtime(
 
             if (connected) {
                 // Eco propio: si el servidor no lo devuelve, el canal está muerto.
-                send(SyncMessage(type = "ping"))
+                send(SyncMessage(type = SyncMessageType.Ping.key))
 
-                if (now - lastMessageAt > 50_000) {
+                if (now - lastMessageAt > 120_000) {
                     Log.w("PaoRealtime", "Canal sin respuesta; reconectando")
                     forceReconnect()
                     return
                 }
             }
 
-            handler.postDelayed(this, 20_000)
+            handler.postDelayed(this, 60_000)
         }
     }
 
@@ -152,7 +152,7 @@ class SupabaseRealtime(
                                         put("self", true)
                                     }
                                 )
-                                put("presence", buildJsonObject { put("key", deviceId) })
+                                put("presence", buildJsonObject { put("key", peerId) })
                             }
                         )
                     }
@@ -162,7 +162,7 @@ class SupabaseRealtime(
             webSocket.send(join.toString())
 
             handler.removeCallbacks(heartbeatRunnable)
-            handler.postDelayed(heartbeatRunnable, 20_000)
+            handler.postDelayed(heartbeatRunnable, 60_000)
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
@@ -180,8 +180,6 @@ class SupabaseRealtime(
                             connected = true
                             lastMessageAt = System.currentTimeMillis()
                             handler.post { onStatus(SyncStatus.Connected) }
-                            // Pide al otro teléfono el estado completo si está en línea.
-                            send(SyncMessage(type = "sync_request"))
                         }
                     }
 
@@ -193,7 +191,7 @@ class SupabaseRealtime(
                             inner
                         )
                         // El eco propio sirve como prueba de vida, pero no se procesa.
-                        if (message.origin == deviceId) return@runCatching
+                        if (message.origin == peerId) return@runCatching
                         handler.post { onMessage(message) }
                     }
                 }
@@ -223,7 +221,7 @@ class SupabaseRealtime(
     }
 
     fun send(message: SyncMessage) {
-        val outgoing = message.copy(origin = deviceId)
+        val outgoing = message.copy(origin = peerId)
         sendRaw(
             buildJsonObject {
                 put("topic", topic)
@@ -241,17 +239,6 @@ class SupabaseRealtime(
                 )
                 put("ref", ref.incrementAndGet().toString())
             }
-        )
-    }
-
-    fun sendState(strokes: List<com.apppao.couplecanvas.model.Stroke>, width: Int, height: Int) {
-        send(
-            SyncMessage(
-                type = "sync_state",
-                strokes = strokes,
-                canvasWidth = width,
-                canvasHeight = height
-            )
         )
     }
 

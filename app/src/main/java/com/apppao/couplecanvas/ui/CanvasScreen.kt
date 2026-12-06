@@ -42,6 +42,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AutoFixOff
@@ -51,6 +53,8 @@ import androidx.compose.material.icons.filled.Colorize
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.FormatColorFill
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LineWeight
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Opacity
@@ -62,6 +66,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -110,11 +115,14 @@ import com.apppao.couplecanvas.model.DrawPoint
 import com.apppao.couplecanvas.model.Join
 import com.apppao.couplecanvas.model.ShapeType
 import com.apppao.couplecanvas.model.Stroke as DrawStroke
+import com.apppao.couplecanvas.model.StrokeTool
+import com.apppao.couplecanvas.model.isTool
 import com.apppao.couplecanvas.model.outline
 import com.apppao.couplecanvas.sync.SyncStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.min
@@ -260,6 +268,8 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
     var showMore by remember { mutableStateOf(false) }
     var viewOffset by remember { mutableStateOf(Offset.Zero) }
     var viewScale by remember { mutableFloatStateOf(1f) }
+    var snapGuideX by remember { mutableStateOf<Float?>(null) }
+    var snapGuideY by remember { mutableStateOf<Float?>(null) }
 
     var pendingPhoto by remember { mutableStateOf<Bitmap?>(null) }
     var pendingPhotoImage by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -273,11 +283,11 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
 
     val drawing = vm.drawing
     val backgroundColor = drawing.strokes
-        .lastOrNull { it.tool == "background_color" }
+        .lastOrNull { it.isTool(StrokeTool.BackgroundColor) }
         ?.colorArgb
         ?.let { Color(it.toInt()) }
         ?: Color.White
-    val hasPhoto = drawing.strokes.any { it.tool == "background" }
+    val hasPhoto = drawing.strokes.any { it.isTool(StrokeTool.Background) }
 
     val sourceWidth = if (drawing.canvasWidth > 0) drawing.canvasWidth else canvasSize.width
     val sourceHeight = if (drawing.canvasHeight > 0) drawing.canvasHeight else canvasSize.height
@@ -458,24 +468,25 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
 
     BackHandler(enabled = pendingShape != null) {
         pendingShape = null
+        snapGuideX = null
+        snapGuideY = null
     }
 
     val commitColor = color.copy(alpha = opacity).toArgb().toLong() and 0xFFFFFFFFL
 
-    val placeShape: (Offset) -> Unit = { offset ->
-        // Reinicia el zoom para que la forma pendiente y el trazo final coincidan.
-        viewOffset = Offset.Zero
-        viewScale = 1f
+    val placeShape: (Offset) -> Unit = { _ ->
+        // Se coloca centrada en el área visible, sin teletransportar la vista.
         val defaultSize = minOf(canvasSize.width, canvasSize.height) * 0.4f
         if (defaultSize >= 8f) {
             val half = defaultSize / 2f
+            val center = Offset(canvasSize.width / 2f, canvasSize.height / 2f)
             pendingShape = PendingShape(
                 shape = shapeType,
                 rect = Rect(
-                    offset.x - half,
-                    offset.y - half,
-                    offset.x + half,
-                    offset.y + half
+                    center.x - half,
+                    center.y - half,
+                    center.x + half,
+                    center.y + half
                 ),
                 filled = filled,
                 segments = if (shapeType.needsSegments) segments else 0,
@@ -487,19 +498,19 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
         }
     }
 
-    val placeEmoji: (Offset) -> Unit = { offset ->
-        viewOffset = Offset.Zero
-        viewScale = 1f
+    val placeEmoji: (Offset) -> Unit = { _ ->
+        // Se coloca centrado en el área visible, sin teletransportar la vista.
         val defaultSize = minOf(canvasSize.width, canvasSize.height) * 0.3f
         if (defaultSize >= 8f) {
             val half = defaultSize / 2f
+            val center = Offset(canvasSize.width / 2f, canvasSize.height / 2f)
             pendingShape = PendingShape(
                 shape = ShapeType.Rect,
                 rect = Rect(
-                    offset.x - half,
-                    offset.y - half,
-                    offset.x + half,
-                    offset.y + half
+                    center.x - half,
+                    center.y - half,
+                    center.x + half,
+                    center.y + half
                 ),
                 filled = false,
                 segments = 0,
@@ -528,7 +539,7 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                         points = anchors,
                         colorArgb = 0xFF000000L,
                         width = 0f,
-                        tool = "emoji",
+                        tool = StrokeTool.Emoji.key,
                         emoji = emoji,
                         rotation = pending.rotation
                     ),
@@ -544,7 +555,7 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                             .toArgb()
                             .toLong() and 0xFFFFFFFFL,
                         width = pending.width,
-                        tool = "shape",
+                        tool = StrokeTool.Shape.key,
                         brush = pending.brush.key,
                         shape = pending.shape.key,
                         filled = pending.filled && pending.shape.closed,
@@ -556,6 +567,8 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                 )
             }
             pendingShape = null
+            snapGuideX = null
+            snapGuideY = null
         }
     }
 
@@ -566,7 +579,7 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                 points = listOf(DrawPoint(point.x, point.y)),
                 colorArgb = commitColor,
                 width = 0f,
-                tool = "fill"
+                tool = StrokeTool.Fill.key
             ),
             canvasSize.width,
             canvasSize.height
@@ -605,7 +618,11 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
             IconButton(
                 onClick = {
                     when {
-                        pendingShape != null -> pendingShape = null
+                        pendingShape != null -> {
+                            pendingShape = null
+                            snapGuideX = null
+                            snapGuideY = null
+                        }
                         isPlacingPhoto -> if (!isSavingPhoto) cancelPhotoPlacement()
                         else -> {
                             vm.saveNow()
@@ -753,10 +770,28 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                                 } else {
                                     val change = pressed.first()
                                     val delta = change.position - change.previousPosition
-                                    pendingShape = if (grabbed != null) {
-                                        resizeShape(current, grabbed, delta, 12f * density)
+                                    if (grabbed != null) {
+                                        pendingShape = resizeShape(
+                                            current,
+                                            grabbed,
+                                            delta,
+                                            12f * density
+                                        )
+                                        snapGuideX = null
+                                        snapGuideY = null
                                     } else {
-                                        current.copy(rect = current.rect.translate(delta))
+                                        val moved = current.copy(
+                                            rect = current.rect.translate(delta)
+                                        )
+                                        val (snapped, guideX, guideY) = snapPendingShape(
+                                            moved,
+                                            canvasSize.width.toFloat(),
+                                            canvasSize.height.toFloat(),
+                                            10f * density
+                                        )
+                                        pendingShape = snapped
+                                        snapGuideX = guideX
+                                        snapGuideY = guideY
                                     }
                                     lastCount = 1
                                     change.consume()
@@ -1020,6 +1055,24 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                                 )
                             }
                         }
+                    }
+
+                    // Guías de alineación (solo mientras se arrastra el objeto).
+                    snapGuideX?.let { guideX ->
+                        drawLine(
+                            color = selectionColor.copy(alpha = 0.7f),
+                            start = Offset(guideX, 0f),
+                            end = Offset(guideX, size.height),
+                            strokeWidth = 1.dp.toPx()
+                        )
+                    }
+                    snapGuideY?.let { guideY ->
+                        drawLine(
+                            color = selectionColor.copy(alpha = 0.7f),
+                            start = Offset(0f, guideY),
+                            end = Offset(size.width, guideY),
+                            strokeWidth = 1.dp.toPx()
+                        )
                     }
 
                     if (isPlacingPhoto && photo != null) {
@@ -1412,27 +1465,59 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
         }
 
         if (pendingShape != null) {
-            Row(
+            Column(
                 modifier = Modifier
                     .matchParentSize()
                     .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                     .background(MaterialTheme.colorScheme.surface)
                     .clickable(enabled = true, onClick = {})
-                    .padding(horizontal = 20.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.Bottom,
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                OutlinedButton(
-                    onClick = { pendingShape = null },
-                    modifier = Modifier.weight(1f)
+                NudgeRow(
+                    onNudge = { dx, dy ->
+                        pendingShape = pendingShape?.let { shape ->
+                            shape.copy(rect = shape.rect.translate(dx, dy))
+                        }
+                        snapGuideX = null
+                        snapGuideY = null
+                    },
+                    onCenter = {
+                        pendingShape = pendingShape?.let { shape ->
+                            val center = shape.rect.center
+                            shape.copy(
+                                rect = shape.rect.translate(
+                                    canvasSize.width / 2f - center.x,
+                                    canvasSize.height / 2f - center.y
+                                )
+                            )
+                        }
+                        snapGuideX = null
+                        snapGuideY = null
+                    }
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Cancelar")
-                }
-                Button(
-                    onClick = commitPendingShape,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Colocar")
+                    OutlinedButton(
+                        onClick = {
+                            pendingShape = null
+                            snapGuideX = null
+                            snapGuideY = null
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Cancelar")
+                    }
+                    Button(
+                        onClick = commitPendingShape,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Colocar")
+                    }
                 }
             }
         }
@@ -1473,6 +1558,34 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
             },
             onBackgroundColor = { vm.setBackgroundColor(it) }
         )
+    }
+}
+
+@Composable
+private fun NudgeRow(
+    onNudge: (Float, Float) -> Unit,
+    onCenter: () -> Unit
+) {
+    val step = with(LocalDensity.current) { 1.dp.toPx() }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        IconButton(onClick = { onNudge(-step, 0f) }, modifier = Modifier.size(34.dp)) {
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Mover a la izquierda")
+        }
+        IconButton(onClick = { onNudge(0f, -step) }, modifier = Modifier.size(34.dp)) {
+            Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Mover arriba")
+        }
+        IconButton(onClick = { onNudge(0f, step) }, modifier = Modifier.size(34.dp)) {
+            Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Mover abajo")
+        }
+        IconButton(onClick = { onNudge(step, 0f) }, modifier = Modifier.size(34.dp)) {
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Mover a la derecha")
+        }
+        TextButton(onClick = onCenter) {
+            Text("Centrar")
+        }
     }
 }
 
@@ -1823,6 +1936,26 @@ private fun rotateVector(v: Offset, degrees: Float): Offset {
     val cosA = cos(radians).toFloat()
     val sinA = sin(radians).toFloat()
     return Offset(v.x * cosA - v.y * sinA, v.x * sinA + v.y * cosA)
+}
+
+/**
+ * Ajusta el centro de [shape] al centro del tablero o a sus tercios cuando está
+ * a menos de [threshold] píxeles. Devuelve la forma y las guías activas (x, y).
+ */
+private fun snapPendingShape(
+    shape: PendingShape,
+    boardWidth: Float,
+    boardHeight: Float,
+    threshold: Float
+): Triple<PendingShape, Float?, Float?> {
+    val center = shape.rect.center
+    val snap = computeCenterSnap(center.x, center.y, boardWidth, boardHeight, threshold)
+    val rect = if (snap.dx != 0f || snap.dy != 0f) {
+        shape.rect.translate(snap.dx, snap.dy)
+    } else {
+        shape.rect
+    }
+    return Triple(shape.copy(rect = rect), snap.guideX, snap.guideY)
 }
 
 /** Devuelve la esquina (sx, sy) tocada, o null si [position] no está sobre un tirador. */

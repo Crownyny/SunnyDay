@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Respaldo de Android 11 e inferiores (fullBackupContent).
+
+    Solo se respaldan las preferencias (room_code, device_id, peer_id…), que
+    son pequeñas y contienen la "llave" de la sala. Se excluyen los archivos
+    grandes (dibujo, PNG e historial) porque el dibujo y las imágenes se
+    recuperan de Supabase; así el respaldo ligero siempre cabe en el límite de
+    ~25 MB de Auto Backup y el room_code se restaura de forma fiable.
+-->
+<full-backup-content>
+    <exclude domain="file" path="drawing.json" />
+    <exclude domain="file" path="latest_drawing.png" />
+    <exclude domain="file" path="history" />
+</full-backup-content>

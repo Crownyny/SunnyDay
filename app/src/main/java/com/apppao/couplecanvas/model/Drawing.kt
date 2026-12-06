@@ -22,10 +22,14 @@ data class Stroke(
     val rotation: Float = 0f,
     val emoji: String? = null,
     val imageBase64: String? = null,
+    /** URL pública en Storage; si existe, el `imageBase64` se omite al sincronizar. */
+    val imageUrl: String? = null,
     val imageScale: Float = 1f,
     val imageOffsetX: Float = 0f,
     val imageOffsetY: Float = 0f,
-    val dayKey: String? = null
+    val dayKey: String? = null,
+    /** Secuencia monotónica asignada por el servidor; 0 = aún sin asignar. */
+    val seq: Long = 0L
 )
 
 @Serializable

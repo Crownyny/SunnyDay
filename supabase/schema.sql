@@ -1,7 +1,12 @@
--- Pao · Esquema de sincronización
+-- SunnyDay · Esquema de sincronización (canónico)
 -- Ejecutar en Supabase → SQL Editor → New query → Run.
--- La tabla queda protegida por RLS; el acceso pasa solo por estas funciones.
+-- Es IDEMPOTENTE: sirve para una instalación nueva y para actualizar una
+-- existente (re-ejecutarlo es seguro). La tabla queda protegida por RLS; el
+-- acceso pasa solo por estas funciones.
 
+-- ═══════════════════════════════════════════════════════════════════════════
+-- Trazos
+-- ═══════════════════════════════════════════════════════════════════════════
 create table if not exists public.pao_strokes (
     id text primary key,
     room text not null,
@@ -10,12 +15,54 @@ create table if not exists public.pao_strokes (
     created_at bigint not null
 );
 
-create index if not exists pao_strokes_room_created_idx
-    on public.pao_strokes (room, created_at);
+-- Fase 2: orden total (seq) + borrado durable (lápida).
+alter table public.pao_strokes
+    add column if not exists seq bigint,
+    add column if not exists deleted boolean not null default false;
+
+-- Backfill determinista SOLO de filas sin seq (idempotente: no reasigna).
+with base as (
+    select coalesce(max(seq), 0) as max_seq from public.pao_strokes
+),
+numbered as (
+    select id, row_number() over (order by created_at, id) as rn
+    from public.pao_strokes
+    where seq is null
+)
+update public.pao_strokes p
+set seq = base.max_seq + numbered.rn
+from base, numbered
+where p.id = numbered.id;
+
+alter table public.pao_strokes alter column seq set not null;
+
+create sequence if not exists public.pao_strokes_seq;
+select setval('public.pao_strokes_seq',
+    coalesce((select max(seq) from public.pao_strokes), 0) + 1, false);
+alter table public.pao_strokes
+    alter column seq set default nextval('public.pao_strokes_seq');
+
+create index if not exists pao_strokes_room_seq_idx
+    on public.pao_strokes (room, seq);
 
 alter table public.pao_strokes enable row level security;
 -- Sin políticas directas: la tabla solo se usa a través de las funciones.
 
+-- Estado ordenado con seq (solo vivos). Lo usa el cliente nuevo.
+create or replace function public.pao_get_strokes_seq(p_room text)
+returns table(seq bigint, payload jsonb)
+language sql
+security definer
+set search_path = public
+as $$
+    select seq, payload
+    from public.pao_strokes
+    where room = p_room and not deleted
+    order by seq;
+$$;
+
+-- LEGADO: estado actual en el orden antiguo. Lo usan clientes con versión
+-- anterior; se conserva intacto salvo el filtro `not deleted`.
 create or replace function public.pao_get_strokes(p_room text)
 returns setof jsonb
 language sql
@@ -24,49 +71,64 @@ set search_path = public
 as $$
     select payload
     from public.pao_strokes
-    where room = p_room
+    where room = p_room and not deleted
     order by created_at, id;
 $$;
 
-create or replace function public.pao_add_stroke(
+-- add: upsert que quita la lápida (necesario para el redo) y devuelve el seq.
+-- Cambia el tipo de retorno (void -> bigint): CREATE OR REPLACE no puede, hay
+-- que DROP primero.
+drop function if exists public.pao_add_stroke(text, text, text, jsonb, bigint);
+
+create function public.pao_add_stroke(
     p_room text,
     p_id text,
     p_sender text,
     p_payload jsonb,
     p_created_at bigint
 )
-returns void
+returns bigint
 language sql
 security definer
 set search_path = public
 as $$
-    insert into public.pao_strokes (id, room, sender, payload, created_at)
-    values (p_id, p_room, p_sender, p_payload, p_created_at)
-    on conflict (id) do nothing;
+    insert into public.pao_strokes (id, room, sender, payload, created_at, deleted)
+    values (p_id, p_room, p_sender, p_payload, p_created_at, false)
+    on conflict (id) do update
+        set deleted = false,
+            payload = excluded.payload,
+            sender = excluded.sender,
+            created_at = excluded.created_at
+    returning seq;
 $$;
 
+-- delete: lápida en lugar de borrado físico.
 create or replace function public.pao_delete_stroke(p_room text, p_id text)
 returns void
 language sql
 security definer
 set search_path = public
 as $$
-    delete from public.pao_strokes
+    update public.pao_strokes
+    set deleted = true
     where room = p_room and id = p_id;
 $$;
 
+-- clear: marcado lógico atómico.
 create or replace function public.pao_clear_room(p_room text)
 returns void
 language sql
 security definer
 set search_path = public
 as $$
-    delete from public.pao_strokes
-    where room = p_room;
+    update public.pao_strokes
+    set deleted = true
+    where room = p_room and not deleted;
 $$;
 
--- Reinicio diario atómico: solo el primer teléfono que lo pide limpia la
--- sala; el segundo ya encuentra el marcador del día y no borra nada.
+-- Reinicio diario atómico: solo el primer teléfono que lo pide limpia la sala;
+-- el segundo ya encuentra el marcador del día y no borra nada. Marca lápida en
+-- vez de borrar y purga las lápidas de días anteriores.
 create or replace function public.pao_start_day(p_room text, p_marker jsonb)
 returns void
 language plpgsql
@@ -88,33 +150,43 @@ begin
     if exists (
         select 1
         from public.pao_strokes
-        where room = p_room
+        where room = p_room and not deleted
           and payload->>'tool' = 'day_marker'
           and payload->>'dayKey' = v_day
     ) then
         return;
     end if;
 
-    delete from public.pao_strokes where room = p_room;
-    insert into public.pao_strokes (id, room, sender, payload, created_at)
-    values (v_id, p_room, v_sender, p_marker, v_created)
-    on conflict (id) do nothing;
+    update public.pao_strokes set deleted = true where room = p_room and not deleted;
+
+    insert into public.pao_strokes (id, room, sender, payload, created_at, deleted)
+    values (v_id, p_room, v_sender, p_marker, v_created, false)
+    on conflict (id) do update set deleted = false;
+
+    delete from public.pao_strokes
+    where room = p_room and deleted and seq < (
+        select seq from public.pao_strokes where room = p_room and id = v_id
+    );
 end;
 $$;
 
 revoke all on function public.pao_get_strokes(text) from public;
+revoke all on function public.pao_get_strokes_seq(text) from public;
 revoke all on function public.pao_add_stroke(text, text, text, jsonb, bigint) from public;
 revoke all on function public.pao_delete_stroke(text, text) from public;
 revoke all on function public.pao_clear_room(text) from public;
 revoke all on function public.pao_start_day(text, jsonb) from public;
 
 grant execute on function public.pao_get_strokes(text) to anon, authenticated;
+grant execute on function public.pao_get_strokes_seq(text) to anon, authenticated;
 grant execute on function public.pao_add_stroke(text, text, text, jsonb, bigint) to anon, authenticated;
 grant execute on function public.pao_delete_stroke(text, text) to anon, authenticated;
 grant execute on function public.pao_clear_room(text) to anon, authenticated;
 grant execute on function public.pao_start_day(text, jsonb) to anon, authenticated;
 
+-- ═══════════════════════════════════════════════════════════════════════════
 -- Mensajes de título compartidos
+-- ═══════════════════════════════════════════════════════════════════════════
 create table if not exists public.pao_messages (
     id text primary key,
     room text not null,
@@ -210,8 +282,9 @@ grant execute on function public.pao_add_message(text, text, text, text, bigint,
 grant execute on function public.pao_update_message(text, text, text, text, bigint) to anon, authenticated;
 grant execute on function public.pao_delete_message(text, text, text) to anon, authenticated;
 
--- Historial diario compartido: se guardan los trazos de cada día y se
--- renderizan en cada teléfono, así no se pierde si el otro reinicia la sala.
+-- ═══════════════════════════════════════════════════════════════════════════
+-- Historial diario compartido
+-- ═══════════════════════════════════════════════════════════════════════════
 create table if not exists public.pao_history (
     room text not null,
     day text not null,
@@ -273,6 +346,25 @@ revoke all on function public.pao_save_history(text, text, text, jsonb, bigint) 
 grant execute on function public.pao_get_history(text) to anon, authenticated;
 grant execute on function public.pao_get_history_days(text) to anon, authenticated;
 grant execute on function public.pao_save_history(text, text, text, jsonb, bigint) to anon, authenticated;
+
+-- ═══════════════════════════════════════════════════════════════════════════
+-- Storage de imágenes (Fase 2 · egress)
+-- Las fotos se suben a este bucket y el trazo guarda solo la URL.
+-- ═══════════════════════════════════════════════════════════════════════════
+insert into storage.buckets (id, name, public)
+values ('pao-images', 'pao-images', true)
+on conflict (id) do update set public = true;
+
+-- Lectura pública (bucket public=true). Escritura para la app (anon/authenticated).
+drop policy if exists "pao_images_insert" on storage.objects;
+create policy "pao_images_insert" on storage.objects
+  for insert to anon, authenticated
+  with check (bucket_id = 'pao-images');
+
+drop policy if exists "pao_images_update" on storage.objects;
+create policy "pao_images_update" on storage.objects
+  for update to anon, authenticated
+  using (bucket_id = 'pao-images');
 
 -- Hace que PostgREST vea de inmediato las firmas nuevas.
 notify pgrst, 'reload schema';

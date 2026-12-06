@@ -6,6 +6,8 @@ import android.graphics.BitmapFactory
 import android.util.Base64
 import com.apppao.couplecanvas.model.Drawing
 import com.apppao.couplecanvas.model.Stroke
+import com.apppao.couplecanvas.model.StrokeTool
+import com.apppao.couplecanvas.model.isContent
 import kotlinx.serialization.json.Json
 import java.io.File
 
@@ -115,7 +117,7 @@ class HistoryRepository(
                     id = "history-image-$day",
                     sender = "history",
                     createdAt = file.lastModified(),
-                    tool = "background",
+                    tool = StrokeTool.Background.key,
                     imageBase64 = image
                 )
             ),
@@ -131,9 +133,7 @@ class HistoryRepository(
             ?: emptyList()
 
     private fun hasContent(drawing: Drawing): Boolean =
-        drawing.strokes.any {
-            it.tool != "day_marker" && it.tool != "background_color"
-        }
+        drawing.strokes.any { it.isContent }
 
     private fun render(drawing: Drawing): Bitmap {
         val metrics = context.resources.displayMetrics

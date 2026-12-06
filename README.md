@@ -2,7 +2,7 @@
 
 App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo en tiempo real con tu pareja.
 
-## Estado actual (v0.13.0)
+## Estado actual (v0.13.1)
 
 - **Nombre SunnyDay** e **icono del sol** (Icon.png adaptativo).
 - **Título con mensajes de la pareja**: rota sola cada 25 s y cambia al tocarlo. En tu inicio solo aparecen los mensajes de la otra persona; los tuyos se gestionan en «Mensajes».
@@ -29,6 +29,7 @@ App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo
 - Guardado local automático del dibujo (JSON + PNG).
 - **Reinicio diario atómico:** `pao_start_day` limpia la sala solo una vez por día; si el otro teléfono ya inició el día, no borra lo que se acaba de escribir. Los trazos dibujados después de medianoche se conservan.
 - **Sincronización en tiempo real** por salas (Supabase Realtime Broadcast). Los trazos se guardan en una cola ordenada y, si falla la red, se reintentan: no se descartan al reconectar. El cambio de día conserva lo dibujado después de medianoche.
+- **Convergencia estable:** el orden de dibujo lo fija una secuencia del servidor (`seq`) y el borrado es durable (lápidas). Las fotos se guardan en **Supabase Storage** y solo viaja su URL, sin re-descargarse en cada conexión.
 - **Historial en la nube** de los trazos por sala (Supabase REST + Postgres).
 - **Fondo de pantalla con destino**: inicio, bloqueo o ambas.
 - **Fondo automático** (~1 s tras cada cambio) o **fondo animado en tiempo real** que respeta el recorte elegido.
@@ -38,7 +39,7 @@ App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo
 
 Las versiones siguen **SemVer adaptado** (`MAJOR.MINOR.PATCH`) y cada release se etiqueta en git como `vX.Y.Z`. Las reglas completas (cuándo subir MINOR/PATCH, uso de `versionCode`, convención de commits, naming del APK y compatibilidad de datos/sincronización) están en [`VERSIONAMIENTO.md`](VERSIONAMIENTO.md); el historial por versión está en [`CHANGELOG.md`](CHANGELOG.md).
 
-Versión actual: **0.13.0** (versionCode 28).
+Versión actual: **0.13.1** (versionCode 29).
 
 ## Configuración de Supabase (una sola vez)
 

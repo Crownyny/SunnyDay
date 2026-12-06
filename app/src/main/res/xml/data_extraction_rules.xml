@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Respaldo/transferencia de Android 12+ (dataExtractionRules).
+    Mismas exclusiones que backup_rules.xml: solo viajan las preferencias
+    (con el room_code); el dibujo y el historial se re-descargan de Supabase.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="drawing.json" />
+        <exclude domain="file" path="latest_drawing.png" />
+        <exclude domain="file" path="history" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="drawing.json" />
+        <exclude domain="file" path="latest_drawing.png" />
+        <exclude domain="file" path="history" />
+    </device-transfer>
+</data-extraction-rules>

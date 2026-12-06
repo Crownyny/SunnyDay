@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,7 +48,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -64,6 +67,7 @@ fun PairScreen(vm: PaoViewModel, onBack: () -> Unit) {
     var pendingProfile by remember { mutableStateOf<AppProfile?>(null) }
 
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -116,7 +120,20 @@ fun PairScreen(vm: PaoViewModel, onBack: () -> Unit) {
             textStyle = MaterialTheme.typography.headlineSmall.copy(
                 fontFamily = FontFamily.Monospace,
                 letterSpacing = 6.sp
-            )
+            ),
+            trailingIcon = {
+                if (code.isNotBlank()) {
+                    IconButton(onClick = {
+                        clipboard.setText(AnnotatedString(code))
+                        message = "Código copiado: $code"
+                    }) {
+                        Icon(
+                            Icons.Default.ContentCopy,
+                            contentDescription = "Copiar código"
+                        )
+                    }
+                }
+            }
         )
 
         Spacer(Modifier.height(16.dp))

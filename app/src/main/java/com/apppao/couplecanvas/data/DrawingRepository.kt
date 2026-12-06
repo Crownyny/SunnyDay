@@ -19,7 +19,11 @@ import com.apppao.couplecanvas.model.Drawing
 import com.apppao.couplecanvas.model.Join
 import com.apppao.couplecanvas.model.ShapeType
 import com.apppao.couplecanvas.model.Stroke
+import com.apppao.couplecanvas.model.StrokeTool
+import com.apppao.couplecanvas.model.isDayMarker
+import com.apppao.couplecanvas.model.isTool
 import com.apppao.couplecanvas.model.outline
+import com.apppao.couplecanvas.model.toolType
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.UUID
@@ -125,19 +129,19 @@ class DrawingRepository(private val context: Context) {
         canvas.translate(offsetX, offsetY)
         canvas.scale(scale, scale)
 
-        drawing.strokes.lastOrNull { it.tool == "background" }?.let { background ->
+        drawing.strokes.lastOrNull { it.isTool(StrokeTool.Background) }?.let { background ->
             drawBackground(canvas, background, sourceWidth, sourceHeight)
         }
 
         drawing.strokes
             .filter {
-                it.tool != "background" &&
-                    it.tool != "background_color" &&
-                    it.tool != "day_marker"
+                !it.isTool(StrokeTool.Background) &&
+                    !it.isTool(StrokeTool.BackgroundColor) &&
+                    !it.isDayMarker
             }
             .forEach { stroke ->
                 when {
-                    stroke.tool == "fill" -> {
+                    stroke.isTool(StrokeTool.Fill) -> {
                         val point = stroke.points.firstOrNull()
                         if (point != null) {
                             val targetX = (offsetX + point.x * scale).toInt()
@@ -146,7 +150,7 @@ class DrawingRepository(private val context: Context) {
                         }
                     }
 
-                    stroke.tool == "image" -> {
+                    stroke.isTool(StrokeTool.Image) -> {
                         drawBackground(canvas, stroke, sourceWidth, sourceHeight)
                     }
 
@@ -228,19 +232,19 @@ class DrawingRepository(private val context: Context) {
         canvas.scale(scale, scale)
         canvas.translate(-bounds.left, -bounds.top)
 
-        drawing.strokes.lastOrNull { it.tool == "background" }?.let { background ->
+        drawing.strokes.lastOrNull { it.isTool(StrokeTool.Background) }?.let { background ->
             drawBackground(canvas, background, sourceWidth, sourceHeight)
         }
 
         drawing.strokes
             .filter {
-                it.tool != "background" &&
-                    it.tool != "background_color" &&
-                    it.tool != "day_marker"
+                !it.isTool(StrokeTool.Background) &&
+                    !it.isTool(StrokeTool.BackgroundColor) &&
+                    !it.isDayMarker
             }
             .forEach { stroke ->
                 when {
-                    stroke.tool == "fill" -> {
+                    stroke.isTool(StrokeTool.Fill) -> {
                         val point = stroke.points.firstOrNull()
                         if (point != null) {
                             floodFill(
@@ -253,7 +257,7 @@ class DrawingRepository(private val context: Context) {
                         }
                     }
 
-                    stroke.tool == "image" -> {
+                    stroke.isTool(StrokeTool.Image) -> {
                         drawBackground(canvas, stroke, sourceWidth, sourceHeight)
                     }
 
@@ -302,13 +306,13 @@ class DrawingRepository(private val context: Context) {
 
         drawing.strokes
             .filter {
-                it.tool != "background" &&
-                    it.tool != "background_color" &&
-                    it.tool != "day_marker" &&
-                    it.tool != "fill"
+                !it.isTool(StrokeTool.Background) &&
+                    !it.isTool(StrokeTool.BackgroundColor) &&
+                    !it.isDayMarker &&
+                    !it.isTool(StrokeTool.Fill)
             }
             .forEach { stroke ->
-                if (stroke.tool == "image") {
+                if (stroke.isTool(StrokeTool.Image)) {
                     drawBackground(canvas, stroke, sourceWidth, sourceHeight)
                 } else {
                     drawStroke(canvas, paint, stroke, backgroundColor)
@@ -330,8 +334,8 @@ class DrawingRepository(private val context: Context) {
         var bottom = sourceHeight.toFloat()
 
         drawing.strokes.forEach { stroke ->
-            when (stroke.tool) {
-                "background", "image" -> {
+            when (stroke.toolType) {
+                StrokeTool.Background, StrokeTool.Image -> {
                     val imageBounds = backgroundBounds(stroke, sourceWidth, sourceHeight)
                     if (imageBounds != null) {
                         left = min(left, imageBounds.left)
@@ -341,11 +345,11 @@ class DrawingRepository(private val context: Context) {
                     }
                 }
 
-                "background_color", "day_marker" -> Unit
+                StrokeTool.BackgroundColor, StrokeTool.DayMarker -> Unit
 
                 else -> {
                     val margin = when {
-                        stroke.tool == "fill" -> 0f
+                        stroke.isTool(StrokeTool.Fill) -> 0f
                         stroke.eraser -> stroke.width * 1.5f
                         else -> stroke.width * BrushType.fromKey(stroke.brush).spec.maxWidthScale / 2f
                     }
@@ -496,7 +500,7 @@ class DrawingRepository(private val context: Context) {
 
     private fun backgroundColorOf(drawing: Drawing): Int =
         drawing.strokes
-            .lastOrNull { it.tool == "background_color" }
+            .lastOrNull { it.isTool(StrokeTool.BackgroundColor) }
             ?.colorArgb
             ?.toInt()
             ?: Color.WHITE
@@ -510,7 +514,7 @@ class DrawingRepository(private val context: Context) {
         val points = stroke.points
         if (points.isEmpty()) return
 
-        if (stroke.tool == "emoji") {
+        if (stroke.isTool(StrokeTool.Emoji)) {
             val emoji = stroke.emoji
             if (!emoji.isNullOrEmpty()) {
                 val a = points.first()
@@ -612,11 +616,11 @@ class DrawingRepository(private val context: Context) {
     }
 
     /** Resuelve la forma de un trazo, incluyendo las claves heredadas line/rect/ellipse. */
-    private fun shapeOf(stroke: Stroke): ShapeType? = when (stroke.tool) {
-        "shape" -> ShapeType.fromKey(stroke.shape)
-        "line" -> ShapeType.Line
-        "rect" -> ShapeType.Rect
-        "ellipse" -> ShapeType.Ellipse
+    private fun shapeOf(stroke: Stroke): ShapeType? = when (stroke.toolType) {
+        StrokeTool.Shape -> ShapeType.fromKey(stroke.shape)
+        StrokeTool.Line -> ShapeType.Line
+        StrokeTool.Rect -> ShapeType.Rect
+        StrokeTool.Ellipse -> ShapeType.Ellipse
         else -> null
     }
 

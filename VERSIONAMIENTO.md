@@ -98,6 +98,7 @@ Las entradas recientes están en [`CHANGELOG.md`](CHANGELOG.md); el histórico c
 
 | Versión | versionCode | Resumen |
 |---|---|---|
+| 0.13.1 | 29 | Sincronización estable (orden por `seq` + lápidas), imágenes en Storage y copia del código de sala |
 | 0.13.0 | 28 | Pinceles, 11 formas con relleno/contorno/rotación, media luna, emojis por categorías y colocación editable |
 | 0.12.9 | 27 | Cola de trazos pendientes y reinicio diario atómico |
 | 0.12.7 | — | Imagen encima del dibujo y dibujo visible al colocar fondo |

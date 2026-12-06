@@ -14,8 +14,16 @@ data class SyncMessage(
     val type: String,
     val origin: String = "",
     val stroke: Stroke? = null,
-    val strokeId: String? = null,
-    val strokes: List<Stroke>? = null,
-    val canvasWidth: Int = 0,
-    val canvasHeight: Int = 0
+    val strokeId: String? = null
+)
+
+/**
+ * Fila devuelta por `pao_get_strokes_seq`: el trazo junto con su secuencia de
+ * servidor. `seq` es el orden definitivo; `payload.seq` (si existe) se ignora
+ * y se sobrescribe con el valor de la columna.
+ */
+@Serializable
+data class SequencedStroke(
+    val seq: Long = 0L,
+    val payload: Stroke
 )

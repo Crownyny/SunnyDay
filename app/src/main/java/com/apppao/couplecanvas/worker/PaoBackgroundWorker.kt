@@ -10,6 +10,7 @@ import com.apppao.couplecanvas.data.DrawingRepository
 import com.apppao.couplecanvas.data.HistoryRepository
 import com.apppao.couplecanvas.model.Drawing
 import com.apppao.couplecanvas.model.HistoryRecord
+import com.apppao.couplecanvas.model.isDayMarker
 import com.apppao.couplecanvas.sync.SupabaseApi
 import com.apppao.couplecanvas.widget.PaoWidgetProvider
 import java.time.LocalDate
@@ -33,7 +34,7 @@ class PaoBackgroundWorker(
         val repository = DrawingRepository(app)
         val history = HistoryRepository(app, repository)
         val drawing = repository.load()
-        val markerDay = drawing.strokes.lastOrNull { it.tool == "day_marker" }?.dayKey
+        val markerDay = drawing.strokes.lastOrNull { it.isDayMarker }?.dayKey
         val today = LocalDate.now().toString()
         val api = SupabaseApi(BuildConfig.SUPABASE_URL, BuildConfig.SUPABASE_KEY, room)
         val author = authorId(prefs)
