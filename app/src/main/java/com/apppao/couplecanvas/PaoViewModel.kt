@@ -62,8 +62,8 @@ enum class WallpaperTarget(val key: String) {
 
 /** Identidad elegida en este teléfono: separa los mensajes de cada persona. */
 enum class AppProfile(val key: String, val label: String) {
-    Yo("yo", "Yo"),
-    Pao("pao", "Pareja");
+    Yo("yo", "Juli"),
+    Pao("pao", "Pao");
 
     companion object {
         /** Autor histórico de las 62 frases y de los mensajes del dueño. */
@@ -119,9 +119,9 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
      * Identidad de los mensajes. En el teléfono del dueño se detecta por el
      * device_id histórico; Pao la elige una vez en la pantalla «Pareja».
      */
-    var profile by mutableStateOf(
+    var profile by mutableStateOf<AppProfile?>(
         AppProfile.fromKey(preferences.getString("profile", null))
-            ?: if (deviceId == AppProfile.YO_AUTHOR_ID) AppProfile.Yo else null
+            ?: if (deviceId == AppProfile.YO_AUTHOR_ID) AppProfile.Yo else AppProfile.Pao
     )
         private set
 
@@ -142,15 +142,15 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     val peerLabel: String
         get() = partnerName
 
-    /** Nombres editables de cada identidad (sin nombres fijos por defecto). */
-    var nameYo by mutableStateOf(preferences.getString("name_yo", "Yo") ?: "Yo")
+    /** Nombres editables de cada identidad. Por defecto: Juli y Pao. */
+    var nameYo by mutableStateOf(preferences.getString("name_yo", "Juli") ?: "Juli")
         private set
-    var namePao by mutableStateOf(preferences.getString("name_pao", "Pareja") ?: "Pareja")
+    var namePao by mutableStateOf(preferences.getString("name_pao", "Pao") ?: "Pao")
         private set
 
     fun nameFor(profile: AppProfile): String =
         (if (profile == AppProfile.Pao) namePao else nameYo).ifBlank {
-            if (profile == AppProfile.Pao) "Pareja" else "Yo"
+            if (profile == AppProfile.Pao) "Pao" else "Juli"
         }
 
     val myName: String

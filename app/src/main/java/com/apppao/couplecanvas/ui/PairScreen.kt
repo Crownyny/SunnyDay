@@ -38,7 +38,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,7 +63,6 @@ import com.apppao.couplecanvas.sync.SyncStatus
 fun PairScreen(vm: PaoViewModel, onBack: () -> Unit) {
     var code by remember { mutableStateOf(vm.roomCode.orEmpty()) }
     var message by remember { mutableStateOf<String?>(null) }
-    var pendingProfile by remember { mutableStateOf<AppProfile?>(null) }
 
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -176,50 +174,6 @@ fun PairScreen(vm: PaoViewModel, onBack: () -> Unit) {
         Spacer(Modifier.height(24.dp))
 
         Text(
-            text = "¿Quién usa este teléfono?",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = "Elige quién usa este teléfono. Cada uno solo puede editar sus propios mensajes.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.height(10.dp))
-        Row(modifier = Modifier.fillMaxWidth()) {
-            AppProfile.entries.forEach { option ->
-                if (vm.profile == option) {
-                    Button(
-                        onClick = { pendingProfile = option },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Text(vm.nameFor(option))
-                    }
-                } else {
-                    OutlinedButton(
-                        onClick = { pendingProfile = option },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Text(vm.nameFor(option))
-                    }
-                }
-                if (option != AppProfile.entries.last()) {
-                    Spacer(Modifier.width(10.dp))
-                }
-            }
-        }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "En este teléfono: ${vm.profile?.let { vm.nameFor(it) } ?: "sin elegir"}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.primary
-        )
-
-        Spacer(Modifier.height(20.dp))
-
-        Text(
             text = "Nombres",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold
@@ -320,34 +274,6 @@ fun PairScreen(vm: PaoViewModel, onBack: () -> Unit) {
                 "• Widget: mantén pulsado el inicio → Widgets → SunnyDay.\n" +
                 "• Fondo animado: Ajustes → Fondo de pantalla → Fondos animados → SunnyDay.",
             color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-
-    pendingProfile?.let { option ->
-        AlertDialog(
-            onDismissRequest = { pendingProfile = null },
-            title = { Text("¿Este teléfono es de ${vm.nameFor(option)}?") },
-            text = {
-                Text(
-                    "Los mensajes que escribas se guardarán como de ${vm.nameFor(option)}. " +
-                        "Solo ${vm.nameFor(option)} podrá editarlos o borrarlos."
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        vm.selectProfile(option)
-                        pendingProfile = null
-                    }
-                ) {
-                    Text("Sí, soy ${vm.nameFor(option)}")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingProfile = null }) {
-                    Text("Cancelar")
-                }
-            }
         )
     }
 }
