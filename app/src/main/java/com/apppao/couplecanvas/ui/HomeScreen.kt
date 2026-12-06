@@ -90,7 +90,10 @@ private fun nextTitleIndex(current: Int, size: Int): Int {
 
 /** Cita editorial: serif con degradado suave y línea con corazón. */
 @Composable
-internal fun EditorialTitle(message: String) {
+internal fun EditorialTitle(
+    message: String,
+    subtitle: String = "Un lienzo para los dos"
+) {
     val gradient = Brush.linearGradient(
         listOf(
             MaterialTheme.colorScheme.primary,
@@ -102,26 +105,32 @@ internal fun EditorialTitle(message: String) {
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(
-            text = "“",
-            fontFamily = FontFamily.Serif,
-            fontSize = 54.sp,
-            lineHeight = 34.sp,
-            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-        )
-        Text(
-            text = message.ifBlank { "Tú y yo, siempre." },
-            style = TextStyle(
-                brush = gradient,
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top
+        ) {
+            Text(
+                text = "“",
                 fontFamily = FontFamily.Serif,
-                fontSize = 30.sp,
-                fontWeight = FontWeight.Medium,
-                lineHeight = 38.sp
-            ),
-            textAlign = TextAlign.Center,
-            maxLines = 4,
-            modifier = Modifier.fillMaxWidth()
-        )
+                fontSize = 32.sp,
+                lineHeight = 30.sp,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+            )
+            Spacer(Modifier.width(2.dp))
+            Text(
+                text = message.ifBlank { "Tú y yo, siempre." },
+                style = TextStyle(
+                    brush = gradient,
+                    fontFamily = FontFamily.Serif,
+                    fontSize = 27.sp,
+                    fontWeight = FontWeight.Medium,
+                    lineHeight = 34.sp
+                ),
+                textAlign = TextAlign.Start,
+                maxLines = 4,
+                modifier = Modifier.weight(1f)
+            )
+        }
         Spacer(Modifier.height(10.dp))
         Row(
             modifier = Modifier.fillMaxWidth(0.6f),
@@ -148,6 +157,14 @@ internal fun EditorialTitle(message: String) {
                     .background(gold)
             )
         }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = subtitle,
+            fontFamily = FontFamily.Serif,
+            fontSize = 13.sp,
+            letterSpacing = 2.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -227,7 +244,7 @@ fun HomeScreen(
             .padding(horizontal = 24.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        if (vm.titleStyle == TitleStyle.Editorial) {
+        if (vm.partnerTitleStyle == TitleStyle.Editorial) {
             EditorialTitle(message = vm.partnerQuote ?: "Tú y yo, siempre.")
         } else {
             val currentTitle = phrases.getOrNull(titleIndex) ?: "Te amuu <3"
@@ -252,11 +269,11 @@ fun HomeScreen(
                     }
             )
         }
-        Text(
-            text = "Un lienzo para los dos",
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        if (vm.titleStyle == TitleStyle.Rotating) {
+        if (vm.partnerTitleStyle == TitleStyle.Rotating) {
+            Text(
+                text = "Un lienzo para los dos",
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             Text(
                 text = "toca el título para otra frase",
                 style = MaterialTheme.typography.labelSmall,

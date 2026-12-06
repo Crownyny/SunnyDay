@@ -191,7 +191,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Envía tu nombre a la pareja para que lo muestre. */
     fun syncMyName() {
-        if (roomCode != null) syncManager.sendProfileName(myName)
+        if (roomCode != null) syncManager.sendProfile(myName, titleStyle.key)
     }
 
     /**
@@ -270,9 +270,16 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     var titleMessages by mutableStateOf<List<TitleMessage>>(emptyList())
         private set
 
-    /** Estilo del título del inicio: frases que rotan o cita única. */
+    /** Estilo del título del inicio: frases que rotan o cita única (lo que verá la pareja). */
     var titleStyle by mutableStateOf(
         TitleStyle.fromKey(preferences.getString("title_style", null))
+            ?: TitleStyle.Editorial
+    )
+        private set
+
+    /** Estilo que ha elegido la otra persona: determina lo que veo yo en mi inicio. */
+    var partnerTitleStyle by mutableStateOf(
+        TitleStyle.fromKey(preferences.getString("partner_title_style", null))
             ?: TitleStyle.Editorial
     )
         private set
@@ -280,6 +287,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     fun updateTitleStyle(style: TitleStyle) {
         titleStyle = style
         preferences.edit().putString("title_style", style.key).apply()
+        syncMyName()
     }
 
     /** Mi cita (una por persona), marcada con el prefijo `quote-`. */
@@ -401,16 +409,24 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
                     peerViewportAt = System.currentTimeMillis()
                 }
 
-                override fun onRemoteProfile(name: String) {
+                override fun onRemoteProfile(name: String, titleStyle: String?) {
                     val clean = name.take(24)
-                    if (clean.isBlank()) return
-                    // El otro teléfono es la identidad contraria; actualiza su nombre.
-                    if (profile == AppProfile.Pao) {
-                        nameYo = clean
-                        preferences.edit().putString("name_yo", clean).apply()
-                    } else {
-                        namePao = clean
-                        preferences.edit().putString("name_pao", clean).apply()
+                    if (clean.isNotBlank()) {
+                        // El otro teléfono es la identidad contraria; actualiza su nombre.
+                        if (profile == AppProfile.Pao) {
+                            nameYo = clean
+                            preferences.edit().putString("name_yo", clean).apply()
+                        } else {
+                            namePao = clean
+                            preferences.edit().putString("name_pao", clean).apply()
+                        }
+                    }
+                    // El estilo elegido por la pareja decide lo que veo en mi inicio.
+                    TitleStyle.fromKey(titleStyle)?.let { style ->
+                        partnerTitleStyle = style
+                        preferences.edit()
+                            .putString("partner_title_style", style.key)
+                            .apply()
                     }
                 }
 

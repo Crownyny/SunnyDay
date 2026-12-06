@@ -26,7 +26,7 @@ class SyncManager(
         fun onRemoteUndo(strokeId: String)
         fun onRemoteClear()
         fun onRemoteViewport(viewport: ViewportRect)
-        fun onRemoteProfile(name: String)
+        fun onRemoteProfile(name: String, titleStyle: String?)
         fun onStatus(status: SyncStatus)
     }
 
@@ -217,9 +217,15 @@ class SyncManager(
         realtime?.send(SyncMessage(type = SyncMessageType.Viewport.key, viewport = viewport))
     }
 
-    /** Comparte el nombre propio; la pareja lo guarda para mostrarlo. */
-    fun sendProfileName(name: String) {
-        realtime?.send(SyncMessage(type = SyncMessageType.Profile.key, name = name))
+    /** Comparte el nombre y el estilo de título propios; la pareja los guarda. */
+    fun sendProfile(name: String, titleStyle: String) {
+        realtime?.send(
+            SyncMessage(
+                type = SyncMessageType.Profile.key,
+                name = name,
+                titleStyle = titleStyle
+            )
+        )
     }
 
     fun startDay(marker: Stroke, onResult: ((Boolean) -> Unit)? = null) {
@@ -250,8 +256,9 @@ class SyncManager(
                 SyncMessageType.Clear -> listener.onRemoteClear()
                 SyncMessageType.Viewport ->
                     message.viewport?.let(listener::onRemoteViewport)
-                SyncMessageType.Profile ->
-                    message.name?.let(listener::onRemoteProfile)
+                SyncMessageType.Profile -> message.name?.let {
+                    listener.onRemoteProfile(it, message.titleStyle)
+                }
                 else -> Unit
             }
         }
