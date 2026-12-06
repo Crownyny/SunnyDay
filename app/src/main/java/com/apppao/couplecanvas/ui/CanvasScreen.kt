@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -42,9 +43,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AutoFixOff
 import androidx.compose.material.icons.filled.Brush
@@ -53,8 +53,6 @@ import androidx.compose.material.icons.filled.Colorize
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.FormatColorFill
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LineWeight
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Opacity
@@ -66,7 +64,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -95,6 +92,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -242,6 +240,12 @@ private data class PendingShape(
     val emoji: String? = null
 )
 
+/** Acción activa mientras se manipula una forma pendiente. */
+private enum class PendingGesture { Move, Resize, Rotate, PanCanvas, None }
+
+/** Acción activa mientras se coloca una foto. */
+private enum class PhotoGesture { Move, PanCanvas, None }
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
@@ -263,13 +267,11 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var renderedContent by remember { mutableStateOf<RenderedContent?>(null) }
     val currentPoints = remember { mutableStateListOf<Offset>() }
-    var dragStart by remember { mutableStateOf<Offset?>(null) }
     var showColorPicker by remember { mutableStateOf(false) }
     var showMore by remember { mutableStateOf(false) }
     var viewOffset by remember { mutableStateOf(Offset.Zero) }
     var viewScale by remember { mutableFloatStateOf(1f) }
-    var snapGuideX by remember { mutableStateOf<Float?>(null) }
-    var snapGuideY by remember { mutableStateOf<Float?>(null) }
+    var lastCanvasSize by remember { mutableStateOf(IntSize.Zero) }
 
     var pendingPhoto by remember { mutableStateOf<Bitmap?>(null) }
     var pendingPhotoImage by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -324,6 +326,23 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
             vm.renderContent(drawing)
         }
         renderedContent = rendered
+    }
+
+    // Al entrar en colocación se oculta la barra y el tablero cambia de tamaño.
+    // Si hay un objeto pendiente, se reescala para que no salte de posición.
+    LaunchedEffect(canvasSize) {
+        val previous = lastCanvasSize
+        if (previous.width > 8 && previous.height > 8 &&
+            (previous.width != canvasSize.width || previous.height != canvasSize.height)
+        ) {
+            val sx = canvasSize.width / previous.width.toFloat()
+            val sy = canvasSize.height / previous.height.toFloat()
+            pendingShape = pendingShape?.let { shape ->
+                shape.copy(rect = scaleRectToCanvas(shape.rect, previous, canvasSize))
+            }
+            viewOffset = Offset(viewOffset.x * sx, viewOffset.y * sy)
+        }
+        lastCanvasSize = canvasSize
     }
 
     LaunchedEffect(isPlacingPhoto, photoAsBackground, drawing, canvasSize) {
@@ -468,8 +487,6 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
 
     BackHandler(enabled = pendingShape != null) {
         pendingShape = null
-        snapGuideX = null
-        snapGuideY = null
     }
 
     val commitColor = color.copy(alpha = opacity).toArgb().toLong() and 0xFFFFFFFFL
@@ -567,8 +584,6 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                 )
             }
             pendingShape = null
-            snapGuideX = null
-            snapGuideY = null
         }
     }
 
@@ -603,12 +618,13 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
         }
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .systemBarsPadding()
     ) {
+        Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -618,11 +634,7 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
             IconButton(
                 onClick = {
                     when {
-                        pendingShape != null -> {
-                            pendingShape = null
-                            snapGuideX = null
-                            snapGuideY = null
-                        }
+                        pendingShape != null -> pendingShape = null
                         isPlacingPhoto -> if (!isSavingPhoto) cancelPhotoPlacement()
                         else -> {
                             vm.saveNow()
@@ -678,7 +690,7 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                 .weight(1f)
                 .fillMaxWidth()
                 .padding(horizontal = 10.dp),
-            contentAlignment = Alignment.Center
+            contentAlignment = Alignment.TopCenter
         ) {
             val boardRatio = 3f / 4f
             val boardWidth = minOf(maxWidth, maxHeight * boardRatio)
@@ -692,223 +704,303 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                     .background(backgroundColor)
                     .onSizeChanged { canvasSize = it }
                     .pointerInput(isPlacingPhoto, tool, pendingShape != null, color, brushWidth, opacity) {
-                    if (isPlacingPhoto) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            photoOffset += pan
-                            photoScale = (photoScale * zoom).coerceIn(0.25f, 3f)
+                        if (isPlacingPhoto) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                down.consume()
+                                val image = pendingPhotoImage
+                                var mode = if (
+                                    image != null &&
+                                    photoContains(
+                                        canvasSize,
+                                        image,
+                                        photoOffset,
+                                        photoScale,
+                                        down.position
+                                    )
+                                ) {
+                                    PhotoGesture.Move
+                                } else {
+                                    PhotoGesture.PanCanvas
+                                }
+                                var lastCentroid = Offset.Zero
+                                var lastSpan = 0f
+                                var lastCount = 0
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val pressed = event.changes.filter { it.pressed }
+                                    if (pressed.isEmpty()) break
+                                    if (pressed.size >= 2) {
+                                        // Dos dedos: escalar y mover la foto.
+                                        val centroid = centroidOf(pressed)
+                                        val span = averageSpan(pressed, centroid)
+                                        if (lastCount >= 2) {
+                                            photoOffset += centroid - lastCentroid
+                                            photoScale = (photoScale *
+                                                relativeZoom(lastSpan, span))
+                                                .coerceIn(0.25f, 3f)
+                                        }
+                                        lastCentroid = centroid
+                                        lastSpan = span
+                                        lastCount = pressed.size
+                                        mode = PhotoGesture.None
+                                    } else {
+                                        val change = pressed.first()
+                                        val delta = change.position - change.previousPosition
+                                        when (mode) {
+                                            PhotoGesture.Move -> photoOffset += delta
+                                            PhotoGesture.PanCanvas -> viewOffset += delta
+                                            PhotoGesture.None -> Unit
+                                        }
+                                        lastCount = 1
+                                    }
+                                    pressed.forEach { it.consume() }
+                                }
+                            }
+                            return@pointerInput
                         }
-                    } else if (pendingShape != null) {
+
+                        val touchSlop = viewConfiguration.touchSlop
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
-                            val grabbed = pendingShape?.let {
-                                hitTestHandle(it, down.position, 20f * density)
-                            }
                             down.consume()
 
-                            var lastCount = 0
-                            var prevCentroid = Offset.Zero
-                            var prevSpan = 0f
-                            var prevAngle = 0f
+                            val pendingAtDown = pendingShape
+                            if (pendingAtDown != null) {
+                                // --- Forma/emoji pendiente: 1 dedo mueve, escala o gira ---
+                                val grabbed = hitTestHandle(
+                                    pendingAtDown,
+                                    down.position,
+                                    20f * density
+                                )
+                                val rotateHandle = rotateHandleCenter(
+                                    pendingAtDown,
+                                    28f * density
+                                )
+                                var mode = when {
+                                    grabbed != null -> PendingGesture.Resize
+                                    (down.position - rotateHandle)
+                                        .getDistance() <= 24f * density -> PendingGesture.Rotate
+                                    containsPoint(pendingAtDown, down.position) ->
+                                        PendingGesture.Move
+                                    else -> PendingGesture.PanCanvas
+                                }
+                                val startAngle = atan2(
+                                    down.position.y - pendingAtDown.rect.center.y,
+                                    down.position.x - pendingAtDown.rect.center.x
+                                )
+                                val startRotation = pendingAtDown.rotation
+                                var lastCentroid = Offset.Zero
+                                var lastSpan = 0f
+                                var lastCount = 0
 
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val pressed = event.changes.filter { it.pressed }
-                                if (pressed.isEmpty()) break
-                                val current = pendingShape ?: break
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val pressed = event.changes.filter { it.pressed }
+                                    if (pressed.isEmpty()) break
+                                    val current = pendingShape ?: break
 
-                                if (pressed.size >= 2) {
-                                    var centroid = Offset.Zero
-                                    var span = 0f
-                                    var angleSum = 0f
-                                    for (change in pressed) {
-                                        centroid += change.position
-                                    }
-                                    centroid = centroid / pressed.size.toFloat()
-                                    for (change in pressed) {
-                                        val vector = change.position - centroid
-                                        span += vector.getDistance()
-                                        angleSum += atan2(vector.y, vector.x)
-                                    }
-                                    span /= pressed.size.toFloat()
-                                    val angle = angleSum / pressed.size.toFloat()
-
-                                    if (lastCount < 2) {
-                                        prevCentroid = centroid
-                                        prevSpan = span
-                                        prevAngle = angle
-                                    } else {
-                                        val zoom = if (prevSpan > 0f) {
-                                            (span / prevSpan).coerceIn(0.5f, 2f)
-                                        } else {
-                                            1f
+                                    if (pressed.size >= 2) {
+                                        // Dos dedos: zoom/paneo del lienzo.
+                                        val centroid = centroidOf(pressed)
+                                        val span = averageSpan(pressed, centroid)
+                                        if (lastCount >= 2) {
+                                            val zoom = relativeZoom(lastSpan, span)
+                                            val pan = centroid - lastCentroid
+                                            val t = applyPanZoom(
+                                                viewOffset, viewScale, centroid, pan, zoom
+                                            )
+                                            viewOffset = t.offset
+                                            viewScale = t.scale
                                         }
-                                        val pan = centroid - prevCentroid
-                                        var deltaDeg = Math.toDegrees(
-                                            (angle - prevAngle).toDouble()
-                                        ).toFloat()
-                                        deltaDeg = ((deltaDeg % 360f) + 540f) % 360f - 180f
-                                        val halfW = (current.rect.width / 2f * zoom)
-                                            .coerceAtLeast(12f * density)
-                                        val halfH = (current.rect.height / 2f * zoom)
-                                            .coerceAtLeast(12f * density)
-                                        val center = current.rect.center + pan
-                                        pendingShape = current.copy(
-                                            rect = Rect(
-                                                center.x - halfW,
-                                                center.y - halfH,
-                                                center.x + halfW,
-                                                center.y + halfH
-                                            ),
-                                            rotation = current.rotation + deltaDeg
-                                        )
-                                        prevCentroid = centroid
-                                        prevSpan = span
-                                        prevAngle = angle
-                                    }
-                                    lastCount = 2
-                                    pressed.forEach { it.consume() }
-                                } else {
-                                    val change = pressed.first()
-                                    val delta = change.position - change.previousPosition
-                                    if (grabbed != null) {
-                                        pendingShape = resizeShape(
-                                            current,
-                                            grabbed,
-                                            delta,
-                                            12f * density
-                                        )
-                                        snapGuideX = null
-                                        snapGuideY = null
+                                        lastCentroid = centroid
+                                        lastSpan = span
+                                        lastCount = pressed.size
+                                        mode = PendingGesture.None
                                     } else {
-                                        val moved = current.copy(
-                                            rect = current.rect.translate(delta)
-                                        )
-                                        val (snapped, guideX, guideY) = snapPendingShape(
-                                            moved,
-                                            canvasSize.width.toFloat(),
-                                            canvasSize.height.toFloat(),
-                                            10f * density
-                                        )
-                                        pendingShape = snapped
-                                        snapGuideX = guideX
-                                        snapGuideY = guideY
-                                    }
-                                    lastCount = 1
-                                    change.consume()
-                                }
-                            }
-                        }
-                    } else {
-                    when (tool) {
-                        DrawTool.Fill -> detectTapGestures { offset ->
-                            commitFill(offset)
-                        }
-
-                        DrawTool.Eyedropper -> detectTapGestures { offset ->
-                            sampleColor(offset)
-                        }
-
-                        DrawTool.Shape -> detectTapGestures { offset ->
-                            placeShape(offset)
-                        }
-
-                        DrawTool.Emoji -> detectTapGestures { offset ->
-                            placeEmoji(offset)
-                        }
-
-                        DrawTool.Move -> detectTransformGestures { centroid, pan, zoom, _ ->
-                            val oldScale = viewScale
-                            val newScale = (viewScale * zoom).coerceIn(0.25f, 5f)
-                            val factor = newScale / oldScale
-                            viewOffset = centroid - (centroid - viewOffset) * factor + pan
-                            viewScale = newScale
-                        }
-
-                        else -> detectDragGestures(
-                            onDragStart = { offset ->
-                                if (tool != DrawTool.Move) {
-                                    currentPoints.clear()
-                                    currentPoints.add(offset)
-                                    dragStart = offset
-                                }
-                            },
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                if (tool == DrawTool.Move) {
-                                    viewOffset += dragAmount
-                                } else {
-                                    when (tool) {
-                                        DrawTool.Brush, DrawTool.Eraser ->
-                                            currentPoints.add(change.position)
-
-                                        else -> {
-                                            val start = dragStart
-                                                ?: currentPoints.firstOrNull()
-                                                ?: change.position
-                                            currentPoints.clear()
-                                            currentPoints.add(start)
-                                            currentPoints.add(change.position)
-                                        }
-                                    }
-                                }
-                            },
-                            onDragEnd = {
-                                if (tool != DrawTool.Move) {
-                                    val points = currentPoints.toList()
-                                    if (points.isNotEmpty()) {
-                                        val documentPoints = when (tool) {
-                                            DrawTool.Brush, DrawTool.Eraser ->
-                                                points.map {
-                                                    val p = toSource(it)
-                                                    DrawPoint(p.x, p.y)
-                                                }
-
-                                            else -> {
-                                                val first = toSource(points.first())
-                                                val last = toSource(points.last())
-                                                listOf(
-                                                    DrawPoint(first.x, first.y),
-                                                    DrawPoint(last.x, last.y)
+                                        val change = pressed.first()
+                                        val delta = change.position - change.previousPosition
+                                        when (mode) {
+                                            PendingGesture.Resize -> grabbed?.let { handle ->
+                                                pendingShape = resizeShape(
+                                                    current, handle, delta, 12f * density
                                                 )
                                             }
+                                            PendingGesture.Rotate -> {
+                                                val angle = atan2(
+                                                    change.position.y - current.rect.center.y,
+                                                    change.position.x - current.rect.center.x
+                                                )
+                                                var deltaDeg = Math.toDegrees(
+                                                    (angle - startAngle).toDouble()
+                                                ).toFloat()
+                                                deltaDeg =
+                                                    ((deltaDeg % 360f) + 540f) % 360f - 180f
+                                                pendingShape = current.copy(
+                                                    rotation = startRotation + deltaDeg
+                                                )
+                                            }
+                                            PendingGesture.Move -> {
+                                                pendingShape = current.copy(
+                                                    rect = current.rect.translate(delta)
+                                                )
+                                            }
+                                            PendingGesture.PanCanvas -> {
+                                                viewOffset += delta
+                                            }
+                                            PendingGesture.None -> Unit
                                         }
-
-                                        vm.commitStroke(
-                                            DrawStroke(
-                                                points = documentPoints,
-                                                colorArgb = commitColor,
-                                                width = brushWidth * density,
-                                                eraser = tool == DrawTool.Eraser,
-                                                tool = tool.key,
-                                                brush = if (tool == DrawTool.Brush) {
-                                                    brushType.key
-                                                } else {
-                                                    BrushType.Pen.key
-                                                },
-                                                shape = if (tool == DrawTool.Shape) shapeType.key else "",
-                                                filled = tool == DrawTool.Shape && filled,
-                                                segments = if (tool == DrawTool.Shape && shapeType.needsSegments) {
-                                                    segments
-                                                } else {
-                                                    0
-                                                }
-                                            ),
-                                            canvasSize.width,
-                                            canvasSize.height
+                                        lastCount = 1
+                                    }
+                                    pressed.forEach { it.consume() }
+                                }
+                            } else if (tool == DrawTool.Move) {
+                                // --- Mover: 1 dedo panea, 2 dedos zoom+paneo ---
+                                var lastCentroid = Offset.Zero
+                                var lastSpan = 0f
+                                var lastCount = 0
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val pressed = event.changes.filter { it.pressed }
+                                    if (pressed.isEmpty()) break
+                                    val centroid = centroidOf(pressed)
+                                    val span = averageSpan(pressed, centroid)
+                                    if (lastCount > 0) {
+                                        val zoom = relativeZoom(lastSpan, span)
+                                        val pan = centroid - lastCentroid
+                                        val t = applyPanZoom(
+                                            viewOffset, viewScale, centroid, pan, zoom
                                         )
+                                        viewOffset = t.offset
+                                        viewScale = t.scale
+                                    }
+                                    lastCentroid = centroid
+                                    lastSpan = span
+                                    lastCount = pressed.size
+                                    pressed.forEach { it.consume() }
+                                }
+                            } else if (isTapTool(tool)) {
+                                // --- Rellenar/Pipeta/Forma/Emoji: toque; 2 dedos zoom ---
+                                var lastCentroid = Offset.Zero
+                                var lastSpan = 0f
+                                var lastCount = 0
+                                var twoFingers = false
+                                var moved = false
+                                var finalPosition = down.position
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val pressed = event.changes.filter { it.pressed }
+                                    if (pressed.isEmpty()) break
+                                    if (pressed.size >= 2) {
+                                        twoFingers = true
+                                        val centroid = centroidOf(pressed)
+                                        val span = averageSpan(pressed, centroid)
+                                        if (lastCount >= 2) {
+                                            val zoom = relativeZoom(lastSpan, span)
+                                            val pan = centroid - lastCentroid
+                                            val t = applyPanZoom(
+                                                viewOffset, viewScale, centroid, pan, zoom
+                                            )
+                                            viewOffset = t.offset
+                                            viewScale = t.scale
+                                        }
+                                        lastCentroid = centroid
+                                        lastSpan = span
+                                        lastCount = pressed.size
+                                    } else {
+                                        val change = pressed.first()
+                                        finalPosition = change.position
+                                        if ((change.position - down.position)
+                                                .getDistance() > 12f * density
+                                        ) {
+                                            moved = true
+                                        }
+                                        lastCount = 1
+                                    }
+                                    pressed.forEach { it.consume() }
+                                }
+                                if (!twoFingers && !moved) {
+                                    when (tool) {
+                                        DrawTool.Fill -> commitFill(finalPosition)
+                                        DrawTool.Eyedropper -> sampleColor(finalPosition)
+                                        DrawTool.Shape -> placeShape(finalPosition)
+                                        DrawTool.Emoji -> placeEmoji(finalPosition)
+                                        else -> Unit
                                     }
                                 }
+                            } else {
+                                // --- Trazo libre (pincel/borrador) ---
                                 currentPoints.clear()
-                                dragStart = null
-                            },
-                            onDragCancel = {
+                                var hasMoved = false
+                                var cancelled = false
+                                var lastCentroid = Offset.Zero
+                                var lastSpan = 0f
+                                var lastCount = 0
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val pressed = event.changes.filter { it.pressed }
+                                    if (pressed.isEmpty()) break
+                                    if (pressed.size >= 2) {
+                                        // Segundo dedo: se cancela el trazo y se navega.
+                                        cancelled = true
+                                        currentPoints.clear()
+                                        val centroid = centroidOf(pressed)
+                                        val span = averageSpan(pressed, centroid)
+                                        if (lastCount >= 2) {
+                                            val zoom = relativeZoom(lastSpan, span)
+                                            val pan = centroid - lastCentroid
+                                            val t = applyPanZoom(
+                                                viewOffset, viewScale, centroid, pan, zoom
+                                            )
+                                            viewOffset = t.offset
+                                            viewScale = t.scale
+                                        }
+                                        lastCentroid = centroid
+                                        lastSpan = span
+                                        lastCount = pressed.size
+                                    } else if (!cancelled) {
+                                        val change = pressed.first()
+                                        if (!hasMoved) {
+                                            if ((change.position - down.position)
+                                                    .getDistance() > touchSlop
+                                            ) {
+                                                hasMoved = true
+                                                currentPoints.add(down.position)
+                                                currentPoints.add(change.position)
+                                            }
+                                        } else {
+                                            currentPoints.add(change.position)
+                                        }
+                                        lastCount = 1
+                                    }
+                                    pressed.forEach { it.consume() }
+                                }
+                                if (!cancelled && hasMoved && currentPoints.isNotEmpty()) {
+                                    val documentPoints = currentPoints.map {
+                                        val p = toSource(it)
+                                        DrawPoint(p.x, p.y)
+                                    }
+                                    vm.commitStroke(
+                                        DrawStroke(
+                                            points = documentPoints,
+                                            colorArgb = commitColor,
+                                            width = brushWidth * density,
+                                            eraser = tool == DrawTool.Eraser,
+                                            tool = tool.key,
+                                            brush = if (tool == DrawTool.Brush) {
+                                                brushType.key
+                                            } else {
+                                                BrushType.Pen.key
+                                            }
+                                        ),
+                                        canvasSize.width,
+                                        canvasSize.height
+                                    )
+                                }
                                 currentPoints.clear()
-                                dragStart = null
                             }
-                        )
+                        }
                     }
-                    }
-                }
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 drawRect(backgroundColor)
@@ -1054,25 +1146,19 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                                     style = StrokeStyle(width = 1.5.dp.toPx())
                                 )
                             }
-                        }
-                    }
 
-                    // Guías de alineación (solo mientras se arrastra el objeto).
-                    snapGuideX?.let { guideX ->
-                        drawLine(
-                            color = selectionColor.copy(alpha = 0.7f),
-                            start = Offset(guideX, 0f),
-                            end = Offset(guideX, size.height),
-                            strokeWidth = 1.dp.toPx()
-                        )
-                    }
-                    snapGuideY?.let { guideY ->
-                        drawLine(
-                            color = selectionColor.copy(alpha = 0.7f),
-                            start = Offset(0f, guideY),
-                            end = Offset(size.width, guideY),
-                            strokeWidth = 1.dp.toPx()
-                        )
+                            // Manilla de rotación (arriba del objeto).
+                            val rotateHandle = Offset(
+                                pending.rect.center.x,
+                                pending.rect.top - 28.dp.toPx()
+                            )
+                            drawLine(
+                                color = selectionColor,
+                                start = Offset(pending.rect.center.x, pending.rect.top),
+                                end = rotateHandle,
+                                strokeWidth = 1.5.dp.toPx()
+                            )
+                        }
                     }
 
                     if (isPlacingPhoto && photo != null) {
@@ -1166,7 +1252,7 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
             }
             if (isPlacingPhoto) {
                 Text(
-                    text = "Arrastra para mover · Pellizca para acercar",
+                    text = "Sobre la foto: moverla · 2 dedos: escalar · fondo: mover vista",
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 12.dp)
@@ -1181,7 +1267,7 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
             }
             if (pendingShape != null) {
                 Text(
-                    text = "Arrastra: mover · Esquinas: tamaño · Pellizca: girar",
+                    text = "Sobre el objeto: mover · esquinas: tamaño · ↻: girar · fondo: mover vista",
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 12.dp)
@@ -1220,10 +1306,37 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                     )
                 }
             }
+            pendingShape?.let { pending ->
+                val handle = rotateHandleCenter(pending, 28f * density)
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.RotateRight,
+                    contentDescription = "Girar",
+                    tint = selectionColor,
+                    modifier = Modifier
+                        .offset {
+                            val half = 28.dp.toPx() / 2f
+                            IntOffset(
+                                (handle.x - half).roundToInt(),
+                                (handle.y - half).roundToInt()
+                            )
+                        }
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color.White)
+                        .border(1.5.dp, selectionColor, CircleShape)
+                        .padding(4.dp)
+                )
+            }
+        }
         }
         }
 
-        Box(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+        ) {
+        if (!isPlacingPhoto && pendingShape == null) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1435,91 +1548,22 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                 Spacer(Modifier.width(48.dp))
             }
         }
+        }
 
         if (isPlacingPhoto) {
-            Row(
-                modifier = Modifier
-                    .matchParentSize()
-                    .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                    .background(MaterialTheme.colorScheme.surface)
-                    .clickable(enabled = true, onClick = {})
-                    .padding(horizontal = 20.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedButton(
-                    onClick = { if (!isSavingPhoto) cancelPhotoPlacement() },
-                    enabled = !isSavingPhoto,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Cancelar")
-                }
-                Button(
-                    onClick = confirmPhotoPlacement,
-                    enabled = !isSavingPhoto,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Colocar")
-                }
-            }
+            PlacementBar(
+                onCancel = { if (!isSavingPhoto) cancelPhotoPlacement() },
+                cancelEnabled = !isSavingPhoto,
+                onConfirm = confirmPhotoPlacement,
+                confirmEnabled = !isSavingPhoto
+            )
         }
 
         if (pendingShape != null) {
-            Column(
-                modifier = Modifier
-                    .matchParentSize()
-                    .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                    .background(MaterialTheme.colorScheme.surface)
-                    .clickable(enabled = true, onClick = {})
-                    .padding(horizontal = 20.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.Bottom,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                NudgeRow(
-                    onNudge = { dx, dy ->
-                        pendingShape = pendingShape?.let { shape ->
-                            shape.copy(rect = shape.rect.translate(dx, dy))
-                        }
-                        snapGuideX = null
-                        snapGuideY = null
-                    },
-                    onCenter = {
-                        pendingShape = pendingShape?.let { shape ->
-                            val center = shape.rect.center
-                            shape.copy(
-                                rect = shape.rect.translate(
-                                    canvasSize.width / 2f - center.x,
-                                    canvasSize.height / 2f - center.y
-                                )
-                            )
-                        }
-                        snapGuideX = null
-                        snapGuideY = null
-                    }
-                )
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            pendingShape = null
-                            snapGuideX = null
-                            snapGuideY = null
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Cancelar")
-                    }
-                    Button(
-                        onClick = commitPendingShape,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Colocar")
-                    }
-                }
-            }
+            PlacementBar(
+                onCancel = { pendingShape = null },
+                onConfirm = commitPendingShape
+            )
         }
         }
     }
@@ -1561,30 +1605,37 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
     }
 }
 
+/** Barra compacta de confirmación para colocar una foto o un objeto. */
 @Composable
-private fun NudgeRow(
-    onNudge: (Float, Float) -> Unit,
-    onCenter: () -> Unit
+private fun PlacementBar(
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit,
+    cancelEnabled: Boolean = true,
+    confirmEnabled: Boolean = true
 ) {
-    val step = with(LocalDensity.current) { 1.dp.toPx() }
     Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .clickable(enabled = true, onClick = {})
+            .padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        IconButton(onClick = { onNudge(-step, 0f) }, modifier = Modifier.size(34.dp)) {
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Mover a la izquierda")
+        OutlinedButton(
+            onClick = onCancel,
+            enabled = cancelEnabled,
+            modifier = Modifier.weight(1f)
+        ) {
+            Text("Cancelar")
         }
-        IconButton(onClick = { onNudge(0f, -step) }, modifier = Modifier.size(34.dp)) {
-            Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Mover arriba")
-        }
-        IconButton(onClick = { onNudge(0f, step) }, modifier = Modifier.size(34.dp)) {
-            Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Mover abajo")
-        }
-        IconButton(onClick = { onNudge(step, 0f) }, modifier = Modifier.size(34.dp)) {
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Mover a la derecha")
-        }
-        TextButton(onClick = onCenter) {
-            Text("Centrar")
+        Button(
+            onClick = onConfirm,
+            enabled = confirmEnabled,
+            modifier = Modifier.weight(1f)
+        ) {
+            Text("Colocar")
         }
     }
 }
@@ -1938,24 +1989,62 @@ private fun rotateVector(v: Offset, degrees: Float): Offset {
     return Offset(v.x * cosA - v.y * sinA, v.x * sinA + v.y * cosA)
 }
 
-/**
- * Ajusta el centro de [shape] al centro del tablero o a sus tercios cuando está
- * a menos de [threshold] píxeles. Devuelve la forma y las guías activas (x, y).
- */
-private fun snapPendingShape(
-    shape: PendingShape,
-    boardWidth: Float,
-    boardHeight: Float,
-    threshold: Float
-): Triple<PendingShape, Float?, Float?> {
+/** Centro de la manilla de rotación, [distance] px por encima del objeto. */
+private fun rotateHandleCenter(shape: PendingShape, distance: Float): Offset {
     val center = shape.rect.center
-    val snap = computeCenterSnap(center.x, center.y, boardWidth, boardHeight, threshold)
-    val rect = if (snap.dx != 0f || snap.dy != 0f) {
-        shape.rect.translate(snap.dx, snap.dy)
-    } else {
-        shape.rect
-    }
-    return Triple(shape.copy(rect = rect), snap.guideX, snap.guideY)
+    val halfH = shape.rect.height / 2f
+    return center + rotateVector(Offset(0f, -(halfH + distance)), shape.rotation)
+}
+
+/** true si [position] cae dentro del objeto (teniendo en cuenta su rotación). */
+private fun containsPoint(shape: PendingShape, position: Offset): Boolean {
+    val center = shape.rect.center
+    val local = rotateVector(position - center, -shape.rotation)
+    val halfW = shape.rect.width / 2f
+    val halfH = shape.rect.height / 2f
+    return abs(local.x) <= halfW && abs(local.y) <= halfH
+}
+
+/** true si [position] cae dentro de la foto que se está colocando. */
+private fun photoContains(
+    canvasSize: IntSize,
+    image: ImageBitmap,
+    photoOffset: Offset,
+    photoScale: Float,
+    position: Offset
+): Boolean {
+    if (canvasSize.width <= 0 || canvasSize.height <= 0) return false
+    val fit = min(
+        canvasSize.width / image.width.toFloat(),
+        canvasSize.height / image.height.toFloat()
+    )
+    val drawScale = fit * photoScale
+    val drawWidth = image.width * drawScale
+    val drawHeight = image.height * drawScale
+    val left = (canvasSize.width - drawWidth) / 2f + photoOffset.x
+    val top = (canvasSize.height - drawHeight) / 2f + photoOffset.y
+    return position.x in left..(left + drawWidth) && position.y in top..(top + drawHeight)
+}
+
+/** Herramientas que actúan con un toque (no dibujan un trazo). */
+private fun isTapTool(tool: DrawTool): Boolean = when (tool) {
+    DrawTool.Fill, DrawTool.Eyedropper, DrawTool.Shape, DrawTool.Emoji -> true
+    else -> false
+}
+
+/** Centro (promedio) de los dedos presionados. */
+private fun centroidOf(changes: List<PointerInputChange>): Offset {
+    var sum = Offset.Zero
+    for (change in changes) sum += change.position
+    return sum / changes.size.toFloat()
+}
+
+/** Distancia media de los dedos a su centro, usada para el zoom. */
+private fun averageSpan(changes: List<PointerInputChange>, centroid: Offset): Float {
+    if (changes.isEmpty()) return 0f
+    var sum = 0f
+    for (change in changes) sum += (change.position - centroid).getDistance()
+    return sum / changes.size
 }
 
 /** Devuelve la esquina (sx, sy) tocada, o null si [position] no está sobre un tirador. */
