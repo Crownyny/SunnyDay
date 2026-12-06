@@ -39,6 +39,20 @@ Un error sin test (o sin justificación explícita) cuenta como trabajo incomple
 
 - El APK de debug queda en `app/build/outputs/apk/debug/app-debug.apk`.
 
+## Prueba en el dispositivo (obligatoria al cerrar una versión)
+
+Al terminar una versión (o una tanda de cambios que se vaya a dar por buena), hay que **instalarla y probarla en el celular conectado** si hay uno disponible:
+
+```bash
+export ANDROID_HOME=$HOME/Android/Sdk
+$ANDROID_HOME/platform-tools/adb devices          # ¿hay dispositivo?
+$ANDROID_HOME/platform-tools/adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+- Si hay dispositivo, la versión **no se da por terminada** hasta instalarla y probar el flujo afectado en el teléfono.
+- Si no hay dispositivo conectado, hay que dejarlo escrito explícitamente en el resumen de la tarea (no asumir que se probó).
+- No se considera válida una validación que solo ejecute Gradle si el cambio es de UI o de comportamiento en el dispositivo.
+
 ## Versionamiento
 
 La fuente de verdad completa es [`VERSIONAMIENTO.md`](VERSIONAMIENTO.md); esto es el resumen operativo.
@@ -68,7 +82,7 @@ La fuente de verdad completa es [`VERSIONAMIENTO.md`](VERSIONAMIENTO.md); esto e
 2. Actualizar `versionName` y `versionCode` en `app/build.gradle.kts`.
 3. Actualizar «Estado actual» del `README.md` y el `CHANGELOG.md`.
 4. Validar con el comando de la sección «Validación del proyecto».
-5. Probar en el teléfono (`adb install -r …/app-debug.apk`).
+5. Probar en el teléfono (`adb devices` + `adb install -r …/app-debug.apk`), si hay uno conectado. Si no lo hay, anotarlo en el resumen.
 6. Commit de release: `SunnyDay X.Y.Z: <resumen>`.
 7. Tag anotado: `git tag -a vX.Y.Z -m "SunnyDay X.Y.Z: <resumen>"`.
 8. Copiar el APK a `SunnyDay-vX.Y.Z.apk`.
