@@ -46,6 +46,15 @@ internal fun relativeZoom(previousSpan: Float, currentSpan: Float): Float =
     }
 
 /**
+ * Solo se aplica zoom/paneo cuando el número de dedos no cambia.
+ *
+ * Al añadir o quitar un dedo, el centroide salta de un dedo al punto medio (o al
+ * revés); si se aplicara ese salto como paneo, la vista se movería sola.
+ */
+internal fun shouldApplyPanZoom(previousCount: Int, currentCount: Int): Boolean =
+    previousCount > 0 && previousCount == currentCount
+
+/**
  * Reescala un rectángulo (en píxeles del tablero) cuando el tablero cambia de
  * tamaño, para que el objeto conserve su posición y tamaño relativos.
  *

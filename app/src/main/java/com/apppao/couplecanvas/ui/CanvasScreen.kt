@@ -821,7 +821,7 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                                         // Dos dedos: escalar y mover la foto.
                                         val centroid = centroidOf(pressed)
                                         val span = averageSpan(pressed, centroid)
-                                        if (lastCount >= 2) {
+                                        if (shouldApplyPanZoom(lastCount, pressed.size)) {
                                             photoOffset += centroid - lastCentroid
                                             photoScale = (photoScale *
                                                 relativeZoom(lastSpan, span))
@@ -891,7 +891,7 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                                         // Dos dedos: zoom/paneo del lienzo.
                                         val centroid = centroidOf(pressed)
                                         val span = averageSpan(pressed, centroid)
-                                        if (lastCount >= 2) {
+                                        if (shouldApplyPanZoom(lastCount, pressed.size)) {
                                             val zoom = relativeZoom(lastSpan, span)
                                             val pan = centroid - lastCentroid
                                             val t = applyPanZoom(
@@ -952,7 +952,7 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                                     if (pressed.isEmpty()) break
                                     val centroid = centroidOf(pressed)
                                     val span = averageSpan(pressed, centroid)
-                                    if (lastCount > 0) {
+                                    if (shouldApplyPanZoom(lastCount, pressed.size)) {
                                         val zoom = relativeZoom(lastSpan, span)
                                         val pan = centroid - lastCentroid
                                         val t = applyPanZoom(
@@ -982,7 +982,7 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                                         twoFingers = true
                                         val centroid = centroidOf(pressed)
                                         val span = averageSpan(pressed, centroid)
-                                        if (lastCount >= 2) {
+                                        if (shouldApplyPanZoom(lastCount, pressed.size)) {
                                             val zoom = relativeZoom(lastSpan, span)
                                             val pan = centroid - lastCentroid
                                             val t = applyPanZoom(
@@ -1033,7 +1033,7 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                                         currentPoints.clear()
                                         val centroid = centroidOf(pressed)
                                         val span = averageSpan(pressed, centroid)
-                                        if (lastCount >= 2) {
+                                        if (shouldApplyPanZoom(lastCount, pressed.size)) {
                                             val zoom = relativeZoom(lastSpan, span)
                                             val pan = centroid - lastCentroid
                                             val t = applyPanZoom(

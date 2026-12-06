@@ -4,6 +4,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.IntSize
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -81,6 +83,22 @@ class CanvasTransformTest {
         assertEquals(2f, relativeZoom(10f, 100f), 0.001f)
         assertEquals(0.5f, relativeZoom(10f, 1f), 0.001f)
         assertEquals(1.5f, relativeZoom(20f, 30f), 0.001f)
+    }
+
+    @Test
+    fun `no aplica zoom ni paneo al cambiar el numero de dedos`() {
+        // Evita el salto de centroide al apoyar o levantar un dedo.
+        assertFalse(shouldApplyPanZoom(1, 2))
+        assertFalse(shouldApplyPanZoom(2, 1))
+        assertFalse(shouldApplyPanZoom(0, 1))
+        assertFalse(shouldApplyPanZoom(2, 3))
+    }
+
+    @Test
+    fun `aplica zoom y paneo si el numero de dedos no cambia`() {
+        assertTrue(shouldApplyPanZoom(1, 1))
+        assertTrue(shouldApplyPanZoom(2, 2))
+        assertTrue(shouldApplyPanZoom(3, 3))
     }
 
     @Test
