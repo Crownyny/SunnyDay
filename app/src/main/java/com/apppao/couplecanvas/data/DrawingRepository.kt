@@ -163,8 +163,9 @@ class DrawingRepository(private val context: Context) {
     }
 
     /**
-     * Renderiza el tablero completo y devuelve solo la zona elegida, con la
-     * proporción exacta de la pantalla (sin barras).
+     * Renderiza el **contenido completo** del dibujo y lo compone en la pantalla
+     * con el transform libre ([WallpaperCrop.scale] y desplazamiento), sobre un
+     * fondo del color del lienzo. Es lo mismo que se ve en la vista del inicio.
      */
     fun renderCroppedToBitmap(
         drawing: Drawing,
@@ -174,31 +175,37 @@ class DrawingRepository(private val context: Context) {
     ): Bitmap {
         val safeWidth = width.coerceAtLeast(1)
         val safeHeight = height.coerceAtLeast(1)
-        val fullWidth = (safeHeight * 3f / 4f).roundToInt().coerceAtLeast(1)
-        val full = renderToBitmap(drawing, fullWidth, safeHeight)
+        val safe = crop.safe()
 
-        val source = WallpaperCrop.sourceRect(
-            fullWidth,
-            safeHeight,
-            safeWidth,
-            safeHeight,
-            crop
-        )
+        val rendered = renderContent(drawing)
         val output = Bitmap.createBitmap(safeWidth, safeHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
+        canvas.drawColor(backgroundColorOf(drawing))
+
         val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+        val (_, contain) = fitAllRects(
+            rendered.bitmap.width,
+            rendered.bitmap.height,
+            safeWidth,
+            safeHeight
+        )
+        val drawWidth = contain.width * safe.scale
+        val drawHeight = contain.height * safe.scale
+        val centerX = safeWidth / 2f + safe.offsetX * safeWidth
+        val centerY = safeHeight / 2f + safe.offsetY * safeHeight
+        val left = centerX - drawWidth / 2f
+        val top = centerY - drawHeight / 2f
+
+        canvas.save()
+        canvas.clipRect(0f, 0f, safeWidth.toFloat(), safeHeight.toFloat())
         canvas.drawBitmap(
-            full,
-            Rect(
-                source.left.roundToInt().coerceIn(0, fullWidth - 1),
-                source.top.roundToInt().coerceIn(0, safeHeight - 1),
-                source.right.roundToInt().coerceIn(1, fullWidth),
-                source.bottom.roundToInt().coerceIn(1, safeHeight)
-            ),
-            Rect(0, 0, safeWidth, safeHeight),
+            rendered.bitmap,
+            null,
+            RectF(left, top, left + drawWidth, top + drawHeight),
             paint
         )
-        full.recycle()
+        canvas.restore()
+        rendered.bitmap.recycle()
         return output
     }
 

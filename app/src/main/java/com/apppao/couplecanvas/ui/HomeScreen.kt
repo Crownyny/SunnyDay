@@ -371,9 +371,9 @@ fun HomeScreen(
                         icon = Icons.Default.Crop,
                         title = "Mover y recortar",
                         subtitle = if (vm.wallpaperCrop != null) {
-                            "Ajusta el recorte guardado"
+                            "Ajusta el fondo guardado"
                         } else {
-                            "Elige la zona exacta que se verá, sin barras"
+                            "Dibujo completo o recorte a tu gusto"
                         },
                         onClick = {
                             showWallpaperDialog = false

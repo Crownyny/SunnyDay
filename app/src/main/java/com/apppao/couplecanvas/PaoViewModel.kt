@@ -796,13 +796,13 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         width: Int,
         height: Int
     ): Bitmap {
-        val crop = wallpaperCrop
-        return if (crop != null) {
-            repository.renderCroppedToBitmap(drawing, width, height, crop)
-        } else {
-            repository.renderToBitmap(drawing, width, height)
-        }
+        val crop = wallpaperCrop ?: WallpaperCrop()
+        return repository.renderCroppedToBitmap(drawing, width, height, crop)
     }
+
+    /** Vista previa exacta del fondo (misma composición que se aplicará). */
+    fun renderCropPreview(width: Int, height: Int, crop: WallpaperCrop): Bitmap =
+        repository.renderCroppedToBitmap(drawing, width, height, crop)
 
     private fun flagsFor(target: WallpaperTarget): Int = when (target) {
         WallpaperTarget.Home -> WallpaperManager.FLAG_SYSTEM

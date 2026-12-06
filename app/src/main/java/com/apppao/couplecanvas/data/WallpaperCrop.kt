@@ -1,40 +1,46 @@
 package com.apppao.couplecanvas.data
 
 import android.content.Context
-import android.graphics.RectF
 
 /**
- * Zona del tablero que se usa como fondo de pantalla.
+ * Composición del fondo de pantalla.
  *
- * [centerX] y [centerY] son fracciones (0..1) del tablero y [zoom] acerca el
- * recorte. El recorte siempre conserva la proporción de la pantalla del
- * teléfono para que no queden barras.
+ * Se dibuja el **contenido completo** del dibujo (igual que la vista del inicio)
+ * y se transforma libremente dentro de la pantalla:
+ *
+ * - [scale]: 1 = todo el dibujo encaja; mayor acerca, menor aleja.
+ * - [offsetX] / [offsetY]: desplazamiento como fracción del ancho/alto de la
+ *   pantalla (0 = centrado).
  */
 data class WallpaperCrop(
-    val zoom: Float = 1f,
-    val centerX: Float = 0.5f,
-    val centerY: Float = 0.5f
+    val scale: Float = 1f,
+    val offsetX: Float = 0f,
+    val offsetY: Float = 0f
 ) {
     fun safe(): WallpaperCrop = copy(
-        zoom = zoom.coerceIn(1f, 6f),
-        centerX = centerX.coerceIn(0f, 1f),
-        centerY = centerY.coerceIn(0f, 1f)
+        scale = scale.coerceIn(MIN_SCALE, MAX_SCALE),
+        offsetX = offsetX.coerceIn(-OFFSET_LIMIT, OFFSET_LIMIT),
+        offsetY = offsetY.coerceIn(-OFFSET_LIMIT, OFFSET_LIMIT)
     )
 
     companion object {
+        const val MIN_SCALE = 0.4f
+        const val MAX_SCALE = 4f
+        private const val OFFSET_LIMIT = 2f
+
         private const val PREFS = "pao_preferences"
         private const val KEY_SET = "wallpaper_crop_set"
-        private const val KEY_ZOOM = "wallpaper_crop_zoom"
-        private const val KEY_CX = "wallpaper_crop_cx"
-        private const val KEY_CY = "wallpaper_crop_cy"
+        private const val KEY_SCALE = "wallpaper_scale"
+        private const val KEY_OFFSET_X = "wallpaper_offset_x"
+        private const val KEY_OFFSET_Y = "wallpaper_offset_y"
 
         fun load(context: Context): WallpaperCrop? {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             if (!prefs.getBoolean(KEY_SET, false)) return null
             return WallpaperCrop(
-                zoom = prefs.getFloat(KEY_ZOOM, 1f),
-                centerX = prefs.getFloat(KEY_CX, 0.5f),
-                centerY = prefs.getFloat(KEY_CY, 0.5f)
+                scale = prefs.getFloat(KEY_SCALE, 1f),
+                offsetX = prefs.getFloat(KEY_OFFSET_X, 0f),
+                offsetY = prefs.getFloat(KEY_OFFSET_Y, 0f)
             ).safe()
         }
 
@@ -43,9 +49,9 @@ data class WallpaperCrop(
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit()
                 .putBoolean(KEY_SET, true)
-                .putFloat(KEY_ZOOM, safe.zoom)
-                .putFloat(KEY_CX, safe.centerX)
-                .putFloat(KEY_CY, safe.centerY)
+                .putFloat(KEY_SCALE, safe.scale)
+                .putFloat(KEY_OFFSET_X, safe.offsetX)
+                .putFloat(KEY_OFFSET_Y, safe.offsetY)
                 .apply()
         }
 
@@ -53,60 +59,10 @@ data class WallpaperCrop(
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit()
                 .remove(KEY_SET)
-                .remove(KEY_ZOOM)
-                .remove(KEY_CX)
-                .remove(KEY_CY)
+                .remove(KEY_SCALE)
+                .remove(KEY_OFFSET_X)
+                .remove(KEY_OFFSET_Y)
                 .apply()
-        }
-
-        /** Tamaño del recorte a zoom 1, como fracción del ancho y alto. */
-        fun baseFractions(
-            imageWidth: Int,
-            imageHeight: Int,
-            outputWidth: Int,
-            outputHeight: Int
-        ): Pair<Float, Float> {
-            val imageAspect = imageWidth.coerceAtLeast(1).toFloat() /
-                imageHeight.coerceAtLeast(1)
-            val outputAspect = outputWidth.coerceAtLeast(1).toFloat() /
-                outputHeight.coerceAtLeast(1)
-
-            return if (outputAspect <= imageAspect) {
-                (outputAspect / imageAspect) to 1f
-            } else {
-                1f to (imageAspect / outputAspect)
-            }
-        }
-
-        /**
-         * Rectángulo de origen que hay que dibujar para llenar una salida con
-         * la proporción [outputWidth] × [outputHeight].
-         */
-        fun sourceRect(
-            imageWidth: Int,
-            imageHeight: Int,
-            outputWidth: Int,
-            outputHeight: Int,
-            crop: WallpaperCrop
-        ): RectF {
-            val safe = crop.safe()
-            val (baseWidth, baseHeight) = baseFractions(
-                imageWidth,
-                imageHeight,
-                outputWidth,
-                outputHeight
-            )
-            val width = (baseWidth / safe.zoom).coerceIn(0.001f, 1f)
-            val height = (baseHeight / safe.zoom).coerceIn(0.001f, 1f)
-            val centerX = safe.centerX.coerceIn(width / 2f, 1f - width / 2f)
-            val centerY = safe.centerY.coerceIn(height / 2f, 1f - height / 2f)
-
-            return RectF(
-                (centerX - width / 2f) * imageWidth,
-                (centerY - height / 2f) * imageHeight,
-                (centerX + width / 2f) * imageWidth,
-                (centerY + height / 2f) * imageHeight
-            )
         }
     }
 }
