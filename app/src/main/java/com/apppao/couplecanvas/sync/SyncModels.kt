@@ -25,7 +25,8 @@ data class SyncMessage(
     val strokeId: String? = null,
     val viewport: ViewportRect? = null,
     val name: String? = null,
-    val titleStyle: String? = null
+    val titleStyle: String? = null,
+    val subtitle: String? = null
 )
 
 /**

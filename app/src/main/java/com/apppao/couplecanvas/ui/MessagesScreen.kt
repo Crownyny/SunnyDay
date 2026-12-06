@@ -54,6 +54,7 @@ fun MessagesScreen(vm: PaoViewModel, onBack: () -> Unit) {
     val context = LocalContext.current
     var newText by remember { mutableStateOf("") }
     var quoteText by remember(vm.myQuote?.text) { mutableStateOf(vm.myQuote?.text ?: "") }
+    var subtitleText by remember(vm.mySubtitle) { mutableStateOf(vm.mySubtitle) }
     var editing by remember { mutableStateOf<TitleMessage?>(null) }
     var deleting by remember { mutableStateOf<TitleMessage?>(null) }
     val myMessages = remember(vm.titleMessages, vm.authorId, vm.profile) {
@@ -157,6 +158,18 @@ fun MessagesScreen(vm: PaoViewModel, onBack: () -> Unit) {
                     enabled = vm.roomCode != null
                 )
                 Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = subtitleText,
+                    onValueChange = {
+                        subtitleText = it.take(60)
+                        vm.updateMySubtitle(it)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Subtítulo") },
+                    singleLine = true,
+                    enabled = vm.roomCode != null
+                )
+                Spacer(Modifier.height(8.dp))
                 Button(
                     onClick = {
                         vm.saveMyQuote(quoteText) { ok ->
@@ -188,7 +201,8 @@ fun MessagesScreen(vm: PaoViewModel, onBack: () -> Unit) {
                     )
                 ) {
                     EditorialTitle(
-                        message = quoteText.ifBlank { "Tú y yo, siempre." }
+                        message = quoteText.ifBlank { "Tú y yo, siempre." },
+                        subtitle = subtitleText.ifBlank { "Un lienzo para los dos" }
                     )
                 }
             } else {

@@ -182,16 +182,20 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
             preferences.edit().putString("name_yo", name).apply()
         }
         // Comparte el nombre con la pareja (con un pequeño retardo al escribir).
+        scheduleProfileSync()
+    }
+
+    /** Envía tu perfil (nombre, estilo y subtítulo) a la pareja. */
+    fun syncMyName() {
+        if (roomCode != null) syncManager.sendProfile(myName, titleStyle.key, mySubtitle)
+    }
+
+    private fun scheduleProfileSync() {
         nameSyncJob?.cancel()
         nameSyncJob = viewModelScope.launch {
             delay(500)
             syncMyName()
         }
-    }
-
-    /** Envía tu nombre a la pareja para que lo muestre. */
-    fun syncMyName() {
-        if (roomCode != null) syncManager.sendProfile(myName, titleStyle.key)
     }
 
     /**
@@ -288,6 +292,26 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         titleStyle = style
         preferences.edit().putString("title_style", style.key).apply()
         syncMyName()
+    }
+
+    /** Subtítulo de la cita que verá la pareja (editable). */
+    var mySubtitle by mutableStateOf(
+        preferences.getString("editorial_subtitle", "Un lienzo para los dos")
+            ?: "Un lienzo para los dos"
+    )
+        private set
+
+    /** Subtítulo que ha puesto la pareja en su cita. */
+    var partnerSubtitle by mutableStateOf(
+        preferences.getString("partner_subtitle", "Un lienzo para los dos")
+            ?: "Un lienzo para los dos"
+    )
+        private set
+
+    fun updateMySubtitle(value: String) {
+        mySubtitle = value.take(60)
+        preferences.edit().putString("editorial_subtitle", mySubtitle).apply()
+        scheduleProfileSync()
     }
 
     /** Mi cita (una por persona), marcada con el prefijo `quote-`. */
@@ -409,7 +433,11 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
                     peerViewportAt = System.currentTimeMillis()
                 }
 
-                override fun onRemoteProfile(name: String, titleStyle: String?) {
+                override fun onRemoteProfile(
+                    name: String,
+                    titleStyle: String?,
+                    subtitle: String?
+                ) {
                     val clean = name.take(24)
                     if (clean.isNotBlank()) {
                         // El otro teléfono es la identidad contraria; actualiza su nombre.
@@ -426,6 +454,13 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
                         partnerTitleStyle = style
                         preferences.edit()
                             .putString("partner_title_style", style.key)
+                            .apply()
+                    }
+                    if (subtitle != null) {
+                        val cleanSubtitle = subtitle.take(60)
+                        partnerSubtitle = cleanSubtitle
+                        preferences.edit()
+                            .putString("partner_subtitle", cleanSubtitle)
                             .apply()
                     }
                 }

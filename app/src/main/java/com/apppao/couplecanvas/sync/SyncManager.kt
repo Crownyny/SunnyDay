@@ -26,7 +26,7 @@ class SyncManager(
         fun onRemoteUndo(strokeId: String)
         fun onRemoteClear()
         fun onRemoteViewport(viewport: ViewportRect)
-        fun onRemoteProfile(name: String, titleStyle: String?)
+        fun onRemoteProfile(name: String, titleStyle: String?, subtitle: String?)
         fun onStatus(status: SyncStatus)
     }
 
@@ -217,13 +217,14 @@ class SyncManager(
         realtime?.send(SyncMessage(type = SyncMessageType.Viewport.key, viewport = viewport))
     }
 
-    /** Comparte el nombre y el estilo de título propios; la pareja los guarda. */
-    fun sendProfile(name: String, titleStyle: String) {
+    /** Comparte nombre, estilo y subtítulo propios; la pareja los guarda. */
+    fun sendProfile(name: String, titleStyle: String, subtitle: String) {
         realtime?.send(
             SyncMessage(
                 type = SyncMessageType.Profile.key,
                 name = name,
-                titleStyle = titleStyle
+                titleStyle = titleStyle,
+                subtitle = subtitle
             )
         )
     }
@@ -257,7 +258,7 @@ class SyncManager(
                 SyncMessageType.Viewport ->
                     message.viewport?.let(listener::onRemoteViewport)
                 SyncMessageType.Profile -> message.name?.let {
-                    listener.onRemoteProfile(it, message.titleStyle)
+                    listener.onRemoteProfile(it, message.titleStyle, message.subtitle)
                 }
                 else -> Unit
             }

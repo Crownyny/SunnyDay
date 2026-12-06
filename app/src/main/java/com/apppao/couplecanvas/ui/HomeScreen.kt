@@ -105,18 +105,7 @@ internal fun EditorialTitle(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Top
-        ) {
-            Text(
-                text = "“",
-                fontFamily = FontFamily.Serif,
-                fontSize = 32.sp,
-                lineHeight = 30.sp,
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
-            )
-            Spacer(Modifier.width(2.dp))
+        Box(modifier = Modifier.fillMaxWidth()) {
             Text(
                 text = message.ifBlank { "Tú y yo, siempre." },
                 style = TextStyle(
@@ -126,9 +115,19 @@ internal fun EditorialTitle(
                     fontWeight = FontWeight.Medium,
                     lineHeight = 34.sp
                 ),
-                textAlign = TextAlign.Start,
+                textAlign = TextAlign.Center,
                 maxLines = 4,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 26.dp)
+            )
+            Text(
+                text = "“",
+                fontFamily = FontFamily.Serif,
+                fontSize = 32.sp,
+                lineHeight = 30.sp,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                modifier = Modifier.align(Alignment.TopStart)
             )
         }
         Spacer(Modifier.height(10.dp))
@@ -245,7 +244,10 @@ fun HomeScreen(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         if (vm.partnerTitleStyle == TitleStyle.Editorial) {
-            EditorialTitle(message = vm.partnerQuote ?: "Tú y yo, siempre.")
+            EditorialTitle(
+                message = vm.partnerQuote ?: "Tú y yo, siempre.",
+                subtitle = vm.partnerSubtitle.ifBlank { "Un lienzo para los dos" }
+            )
         } else {
             val currentTitle = phrases.getOrNull(titleIndex) ?: "Te amuu <3"
             val titleFontSize = when {
