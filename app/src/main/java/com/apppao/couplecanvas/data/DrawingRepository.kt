@@ -177,7 +177,7 @@ class DrawingRepository(private val context: Context) {
         val safeHeight = height.coerceAtLeast(1)
         val safe = crop.safe()
 
-        val rendered = renderContent(drawing)
+        val rendered = renderContent(drawing, maxDimension = 2048)
         val output = Bitmap.createBitmap(safeWidth, safeHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
         canvas.drawColor(backgroundColorOf(drawing))

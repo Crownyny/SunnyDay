@@ -65,6 +65,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -394,11 +395,13 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
         }
     }
 
-    // Encuadre de la otra persona en coordenadas de pantalla (si sigue fresco).
+    // Último encuadre conocido de la otra persona. Se mantiene aunque deje de
+    // enviarlo (solo se limpia al cambiar de sala); si es antiguo se atenúa.
     val peerViewport = vm.peerViewport
     val peerViewportColor = Color(0xFF2F80ED)
+    val peerViewportFresh = vm.peerViewportAt > 0 &&
+        System.currentTimeMillis() - vm.peerViewportAt < 10_000L
     val peerViewportScreen: Rect? = peerViewport?.let { vp ->
-        if (System.currentTimeMillis() - vm.peerViewportAt >= 5_000L) return@let null
         val left = vp.left * sourceWidth
         val top = vp.top * sourceHeight
         val right = vp.right * sourceWidth
@@ -734,7 +737,7 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                     )
                 }
                 if (peerViewportScreen != null) {
-                    IconButton(onClick = {
+                    TextButton(onClick = {
                         val vp = vm.peerViewport
                         if (vp != null) {
                             val sourceRect = Rect(
@@ -755,8 +758,11 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                     }) {
                         Icon(
                             Icons.Default.MyLocation,
-                            contentDescription = "Centrar en la vista de ${vm.peerLabel}"
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
                         )
+                        Spacer(Modifier.width(4.dp))
+                        Text(vm.peerLabel)
                     }
                 }
                 Spacer(Modifier.weight(1f))
@@ -1338,7 +1344,9 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                 }
                 peerViewportScreen?.let { rect ->
                     drawRect(
-                        color = peerViewportColor.copy(alpha = 0.9f),
+                        color = peerViewportColor.copy(
+                            alpha = if (peerViewportFresh) 0.9f else 0.45f
+                        ),
                         topLeft = rect.topLeft,
                         size = rect.size,
                         style = StrokeStyle(
@@ -1362,7 +1370,11 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                             )
                         }
                         .clip(RoundedCornerShape(6.dp))
-                        .background(peerViewportColor)
+                        .background(
+                            peerViewportColor.copy(
+                                alpha = if (peerViewportFresh) 1f else 0.6f
+                            )
+                        )
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                     style = MaterialTheme.typography.labelSmall,
                     color = Color.White

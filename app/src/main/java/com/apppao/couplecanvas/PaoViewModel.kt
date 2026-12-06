@@ -381,6 +381,9 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         roomCode = normalized.ifBlank { null }
         preferences.edit().putString("room_code", roomCode).apply()
         sync.load(roomCode)
+        // Al cambiar de sala, descarta el encuadre de la anterior.
+        peerViewport = null
+        peerViewportAt = 0L
 
         val current = roomCode
         if (current != null) {
@@ -408,7 +411,8 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     fun render(drawing: Drawing, width: Int, height: Int) =
         repository.renderToBitmap(drawing, width, height)
 
-    fun renderContent(drawing: Drawing) = repository.renderContent(drawing)
+    fun renderContent(drawing: Drawing, maxDimension: Int = 4096) =
+        repository.renderContent(drawing, maxDimension)
 
     fun renderForeground(drawing: Drawing, width: Int, height: Int) =
         repository.renderForegroundToBitmap(drawing, width, height)

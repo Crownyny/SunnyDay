@@ -117,7 +117,7 @@ fun HomeScreen(
     LaunchedEffect(vm.drawing) {
         val drawing = vm.drawing
         val rendered = withContext(Dispatchers.Default) {
-            vm.renderContent(drawing)
+            vm.renderContent(drawing, maxDimension = 2048)
         }
         preview = rendered.bitmap.asImageBitmap()
     }

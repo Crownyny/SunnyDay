@@ -81,7 +81,7 @@ class PaoWallpaperService : WallpaperService() {
             contentBitmap?.recycle()
             contentBitmap = runCatching {
                 val repository = DrawingRepository(this@PaoWallpaperService)
-                repository.renderContent(repository.load()).bitmap
+                repository.renderContent(repository.load(), maxDimension = 2048).bitmap
             }.getOrNull()
         }
 
