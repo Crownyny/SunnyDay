@@ -2,6 +2,25 @@
 
 Historial de versiones de SunnyDay. El formato se inspira en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el versionado sigue las reglas de [`VERSIONAMIENTO.md`](VERSIONAMIENTO.md).
 
+## [0.15.0] — 2026-12-06 · versionCode 31
+
+### Añadido
+- **Nombres editables:** cada uno cambia solo el suyo (por defecto «Juli» y «Pao»); la identidad se asigna automáticamente y el nombre se sincroniza con la pareja. Se elimina el selector Yo/Pareja.
+- **Cita editorial:** alternativa al título con frases. Cada persona escribe su **cita** y su **subtítulo**, y la otra los ve en su inicio. Se elige en «Mensajes» y el estilo también se sincroniza por persona.
+- **Fondo «Dibujo completo»:** el fondo usa todo el contenido del dibujo (como la vista del inicio), con zoom y desplazamiento libre y botón «Ver todo».
+- **Encuadre de la pareja persistente:** se mantiene el último encuadre recibido (con su nombre) aunque deje de enviarse.
+
+### Cambiado
+- **Menos tráfico (egress):** el encuadre se envía solo cuando cambia (con intervalo mínimo) y la reconexión usa backoff (3–60 s).
+- **Recorte del fondo** con vista previa de alta resolución y rejilla de tercios.
+
+### Corregido
+- **OutOfMemoryError** al renderizar el contenido (inicio/fondo): se limita a 2048 px.
+- El nombre de la pareja se actualiza por sincronización, sin tener que editarlo en los dos teléfonos.
+
+### Notas
+- Compatible entre versiones: los mensajes de perfil nuevos se ignoran en versiones antiguas.
+
 ## [0.14.0] — 2026-12-06 · versionCode 30
 
 ### Añadido

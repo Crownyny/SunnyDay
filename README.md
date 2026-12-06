@@ -2,10 +2,10 @@
 
 App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo en tiempo real con tu pareja.
 
-## Estado actual (v0.14.0)
+## Estado actual (v0.15.0)
 
 - **Nombre SunnyDay** e **icono del sol** (Icon.png adaptativo).
-- **Título con mensajes de la pareja**: rota sola cada 25 s y cambia al tocarlo. En tu inicio solo aparecen los mensajes de la otra persona; los tuyos se gestionan en «Mensajes».
+- **Título del inicio**: frases de la pareja que rotan, o una **cita única** con estilo editorial. La elección es **por persona** (lo que tú eliges lo ve la otra persona) y se gestiona en «Mensajes».
 - **Vista previa del inicio:** puedes arrastrarla y pellizcar para acercar/alejar sin entrar a dibujar; toca el aviso «Toca aquí para centrar» para volver al centro.
 - **Interfaz de dibujo compacta**: barra superior fina + dos filas de herramientas con iconos (sin panel apilado).
 - **Herramientas**: Dibujar (con 6 pinceles), Formas (11 formas), Emoji (por categorías), Rellenar, Borrar, Mover y Pipeta.
@@ -25,8 +25,8 @@ App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo
 - **Encuadre de la pareja:** se muestra un rectángulo azul con la zona que está viendo la otra persona y un botón en la barra superior para **centrar tu vista en su encuadre**.
 - **Colocación centrada:** el emoji/forma aparece centrado en el área visible, sin resetear el zoom ni el paneo.
 - **Recorte del fondo nítido:** vista previa a alta resolución con rejilla de regla de tercios.
-- **Recorte para el fondo:** elige con arrastre/zoom la zona exacta que se verá como fondo, sin barras negras; se aplica a inicio, bloqueo o ambos.
-- **Identidad por teléfono:** en «Pareja» se elige **Yo** o **Pao**. Cada uno edita y borra solo sus mensajes; el servidor también lo comprueba.
+- **Fondo ajustable:** modo **«Dibujo completo»** (todo el contenido, como la vista del inicio) con zoom y desplazamiento libre; se aplica a inicio, bloqueo o ambos.
+- **Nombres editables:** cada uno cambia solo su nombre (por defecto «Juli» y «Pao») en «Pareja»; la identidad se asigna sola y el nombre se sincroniza. Cada uno edita y borra solo sus mensajes; el servidor también lo comprueba.
 - **Grosor ajustable** con deslizador (2–40 dp).
 - **Deshacer y rehacer**.
 - **Guardar el dibujo actual en la galería** (Pictures/SunnyDay).
@@ -43,7 +43,7 @@ App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo
 
 Las versiones siguen **SemVer adaptado** (`MAJOR.MINOR.PATCH`) y cada release se etiqueta en git como `vX.Y.Z`. Las reglas completas (cuándo subir MINOR/PATCH, uso de `versionCode`, convención de commits, naming del APK y compatibilidad de datos/sincronización) están en [`VERSIONAMIENTO.md`](VERSIONAMIENTO.md); el historial por versión está en [`CHANGELOG.md`](CHANGELOG.md).
 
-Versión actual: **0.14.0** (versionCode 30).
+Versión actual: **0.15.0** (versionCode 31).
 
 ## Configuración de Supabase (una sola vez)
 

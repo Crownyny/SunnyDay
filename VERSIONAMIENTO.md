@@ -98,6 +98,7 @@ Las entradas recientes están en [`CHANGELOG.md`](CHANGELOG.md); el histórico c
 
 | Versión | versionCode | Resumen |
 |---|---|---|
+| 0.15.0 | 31 | Nombres editables sincronizados, cita editorial por persona (con subtítulo), fondo «Dibujo completo» ajustable y menos egress |
 | 0.14.0 | 30 | Gestos universales (dos dedos = zoom/paneo), manilla ↻, encuadre de la pareja, colocación centrada y recorte nítido |
 | 0.13.1 | 29 | Sincronización estable (orden por `seq` + lápidas), imágenes en Storage y copia del código de sala |
 | 0.13.0 | 28 | Pinceles, 11 formas con relleno/contorno/rotación, media luna, emojis por categorías y colocación editable |
