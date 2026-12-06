@@ -26,6 +26,7 @@ class SyncManager(
         fun onRemoteUndo(strokeId: String)
         fun onRemoteClear()
         fun onRemoteViewport(viewport: ViewportRect)
+        fun onRemoteProfile(name: String)
         fun onStatus(status: SyncStatus)
     }
 
@@ -216,6 +217,11 @@ class SyncManager(
         realtime?.send(SyncMessage(type = SyncMessageType.Viewport.key, viewport = viewport))
     }
 
+    /** Comparte el nombre propio; la pareja lo guarda para mostrarlo. */
+    fun sendProfileName(name: String) {
+        realtime?.send(SyncMessage(type = SyncMessageType.Profile.key, name = name))
+    }
+
     fun startDay(marker: Stroke, onResult: ((Boolean) -> Unit)? = null) {
         val current = api
         if (current == null) {
@@ -244,6 +250,8 @@ class SyncManager(
                 SyncMessageType.Clear -> listener.onRemoteClear()
                 SyncMessageType.Viewport ->
                     message.viewport?.let(listener::onRemoteViewport)
+                SyncMessageType.Profile ->
+                    message.name?.let(listener::onRemoteProfile)
                 else -> Unit
             }
         }

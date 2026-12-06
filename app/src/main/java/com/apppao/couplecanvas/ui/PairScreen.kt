@@ -55,7 +55,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import com.apppao.couplecanvas.AppProfile
 import com.apppao.couplecanvas.PaoViewModel
 import com.apppao.couplecanvas.sync.SyncStatus
 
@@ -180,23 +179,14 @@ fun PairScreen(vm: PaoViewModel, onBack: () -> Unit) {
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "Así apareceréis en la app (por ejemplo, en el encuadre compartido).",
+            text = "Tu nombre aparecerá en la app (por ejemplo, en el encuadre compartido). Tu pareja verá el suyo desde su teléfono.",
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.height(8.dp))
-        val isPao = vm.profile == AppProfile.Pao
         OutlinedTextField(
-            value = if (isPao) vm.namePao else vm.nameYo,
-            onValueChange = { if (isPao) vm.updateNamePao(it) else vm.updateNameYo(it) },
+            value = vm.myName,
+            onValueChange = { vm.updateMyName(it) },
             label = { Text("Tu nombre") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
-            value = if (isPao) vm.nameYo else vm.namePao,
-            onValueChange = { if (isPao) vm.updateNameYo(it) else vm.updateNamePao(it) },
-            label = { Text("Nombre de tu pareja") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )

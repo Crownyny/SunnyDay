@@ -49,4 +49,29 @@ class ViewportSyncTest {
 
         assertEquals(1f, decoded.viewport!!.right, 0.001f)
     }
+
+    @Test
+    fun `serializa y recupera el nombre`() {
+        val message = SyncMessage(
+            type = SyncMessageType.Profile.key,
+            origin = "device-a",
+            name = "Juli"
+        )
+
+        val encoded = json.encodeToString(SyncMessage.serializer(), message)
+        val decoded = json.decodeFromString(SyncMessage.serializer(), encoded)
+
+        assertEquals("profile", decoded.type)
+        assertEquals("Juli", decoded.name)
+    }
+
+    @Test
+    fun `un mensaje antiguo sin nombre decodifica a null`() {
+        val decoded = json.decodeFromString(
+            SyncMessage.serializer(),
+            """{"type":"stroke","origin":"device-a"}"""
+        )
+
+        assertNull(decoded.name)
+    }
 }

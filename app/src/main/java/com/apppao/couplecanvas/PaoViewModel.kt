@@ -159,14 +159,26 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     val partnerName: String
         get() = nameFor(if (profile == AppProfile.Pao) AppProfile.Yo else AppProfile.Pao)
 
-    fun updateNameYo(value: String) {
-        nameYo = value.take(24)
-        preferences.edit().putString("name_yo", nameYo).apply()
+    fun updateMyName(value: String) {
+        val name = value.take(24)
+        if (profile == AppProfile.Pao) {
+            namePao = name
+            preferences.edit().putString("name_pao", name).apply()
+        } else {
+            nameYo = name
+            preferences.edit().putString("name_yo", name).apply()
+        }
+        // Comparte el nombre con la pareja (con un pequeño retardo al escribir).
+        nameSyncJob?.cancel()
+        nameSyncJob = viewModelScope.launch {
+            delay(500)
+            syncMyName()
+        }
     }
 
-    fun updateNamePao(value: String) {
-        namePao = value.take(24)
-        preferences.edit().putString("name_pao", namePao).apply()
+    /** Envía tu nombre a la pareja para que lo muestre. */
+    fun syncMyName() {
+        if (roomCode != null) syncManager.sendProfileName(myName)
     }
 
     /**
@@ -252,6 +264,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
 
     private val redoStack = ArrayDeque<Stroke>()
     private var wallpaperJob: Job? = null
+    private var nameSyncJob: Job? = null
 
     private var persistJob: Job? = null
     private val persistMutex = Mutex()
@@ -299,11 +312,25 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
                     peerViewportAt = System.currentTimeMillis()
                 }
 
+                override fun onRemoteProfile(name: String) {
+                    val clean = name.take(24)
+                    if (clean.isBlank()) return
+                    // El otro teléfono es la identidad contraria; actualiza su nombre.
+                    if (profile == AppProfile.Pao) {
+                        nameYo = clean
+                        preferences.edit().putString("name_yo", clean).apply()
+                    } else {
+                        namePao = clean
+                        preferences.edit().putString("name_pao", clean).apply()
+                    }
+                }
+
                 override fun onStatus(status: SyncStatus) {
                     syncStatus = status
                     if (status == SyncStatus.Connected) {
                         loadMessages()
                         retryPendingStrokes()
+                        syncMyName()
                     }
                 }
             }

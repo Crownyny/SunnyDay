@@ -12,6 +12,7 @@ enum class SyncMessageType(val key: String) {
     Undo("undo"),
     Clear("clear"),
     Viewport("viewport"),
+    Profile("profile"),
     Ping("ping");
 
     companion object {
