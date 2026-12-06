@@ -82,9 +82,14 @@ fun WallpaperCropScreen(vm: PaoViewModel, onBack: () -> Unit) {
     var applying by remember { mutableStateOf(false) }
     var fullDrawing by remember { mutableStateOf(false) }
 
-    LaunchedEffect(vm.drawing) {
+    // Se renderiza a alta resolución y con la misma proporción 3:4 que el fondo
+    // final, para que al acercar el recorte no se vea borroso ni difiera del
+    // dibujo que realmente se guarda.
+    val previewHeight = min(screenHeight, 2048).coerceAtLeast(960)
+    val previewWidth = (previewHeight * 3f / 4f).roundToInt().coerceAtLeast(1)
+    LaunchedEffect(vm.drawing, previewWidth, previewHeight) {
         val bitmap = withContext(Dispatchers.Default) {
-            vm.render(vm.drawing, 720, 960)
+            vm.render(vm.drawing, previewWidth, previewHeight)
         }
         preview = bitmap.asImageBitmap()
     }
@@ -334,6 +339,28 @@ fun WallpaperCropScreen(vm: PaoViewModel, onBack: () -> Unit) {
                             size = Size(frameRect.width, frameRect.height),
                             style = StrokeStyle(width = 3.dp.toPx())
                         )
+
+                        // Rejilla de tercios: ayuda a componer el encuadre real.
+                        val gridColor = Color.White.copy(alpha = 0.55f)
+                        val gridWidth = 1.dp.toPx()
+                        val thirdW = frameRect.width / 3f
+                        val thirdH = frameRect.height / 3f
+                        for (i in 1..2) {
+                            val x = frameRect.left + thirdW * i
+                            drawLine(
+                                color = gridColor,
+                                start = Offset(x, frameRect.top),
+                                end = Offset(x, frameRect.bottom),
+                                strokeWidth = gridWidth
+                            )
+                            val y = frameRect.top + thirdH * i
+                            drawLine(
+                                color = gridColor,
+                                start = Offset(frameRect.left, y),
+                                end = Offset(frameRect.right, y),
+                                strokeWidth = gridWidth
+                            )
+                        }
                     }
                 }
             }
