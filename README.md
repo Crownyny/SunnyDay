@@ -2,7 +2,7 @@
 
 App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo en tiempo real con tu pareja.
 
-## Estado actual (v0.13.1)
+## Estado actual (v0.14.0)
 
 - **Nombre SunnyDay** e **icono del sol** (Icon.png adaptativo).
 - **Título con mensajes de la pareja**: rota sola cada 25 s y cambia al tocarlo. En tu inicio solo aparecen los mensajes de la otra persona; los tuyos se gestionan en «Mensajes».
@@ -21,6 +21,10 @@ App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo
 - **Segundo plano:** el servicio de conexión arranca activo por defecto, sobrevive al cerrar la tarea, se reinicia con el teléfono y un worker sube el historial cada 15 minutos aunque la app esté cerrada.
 - **Tablero consistente:** proporción fija 3:4 en todos los dispositivos.
 - **Mover todo el contenido:** arrastra para explorar también los trazos que quedaron fuera del tablero y pellizca para zoom **0,25×–5×** (acercar o alejar). Toca «Mover» otra vez para centrar.
+- **Gestos universales:** con **dos dedos** haces zoom y paneo del lienzo **en cualquier herramienta**; con un dedo dibujas. Al colocar un emoji/forma, un dedo **sobre el objeto** lo mueve y sobre **el fondo** mueve la vista; las esquinas redimensionan y la manilla **↻** gira.
+- **Encuadre de la pareja:** se muestra un rectángulo azul con la zona que está viendo la otra persona y un botón en la barra superior para **centrar tu vista en su encuadre**.
+- **Colocación centrada:** el emoji/forma aparece centrado en el área visible, sin resetear el zoom ni el paneo.
+- **Recorte del fondo nítido:** vista previa a alta resolución con rejilla de regla de tercios.
 - **Recorte para el fondo:** elige con arrastre/zoom la zona exacta que se verá como fondo, sin barras negras; se aplica a inicio, bloqueo o ambos.
 - **Identidad por teléfono:** en «Pareja» se elige **Yo** o **Pao**. Cada uno edita y borra solo sus mensajes; el servidor también lo comprueba.
 - **Grosor ajustable** con deslizador (2–40 dp).
@@ -39,7 +43,7 @@ App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo
 
 Las versiones siguen **SemVer adaptado** (`MAJOR.MINOR.PATCH`) y cada release se etiqueta en git como `vX.Y.Z`. Las reglas completas (cuándo subir MINOR/PATCH, uso de `versionCode`, convención de commits, naming del APK y compatibilidad de datos/sincronización) están en [`VERSIONAMIENTO.md`](VERSIONAMIENTO.md); el historial por versión está en [`CHANGELOG.md`](CHANGELOG.md).
 
-Versión actual: **0.13.1** (versionCode 29).
+Versión actual: **0.14.0** (versionCode 30).
 
 ## Configuración de Supabase (una sola vez)
 

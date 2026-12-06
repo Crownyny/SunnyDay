@@ -2,6 +2,27 @@
 
 Historial de versiones de SunnyDay. El formato se inspira en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el versionado sigue las reglas de [`VERSIONAMIENTO.md`](VERSIONAMIENTO.md).
 
+## [0.14.0] — 2026-12-06 · versionCode 30
+
+### Añadido
+- **Gestos universales:** con **dos dedos** haces zoom y paneo del lienzo en **cualquier herramienta**; con un dedo dibujas. Al colocar un emoji/forma, un dedo sobre el objeto lo mueve y sobre el fondo mueve la vista.
+- **Manilla de giro ↻** para rotar el objeto colocado; las esquinas siguen redimensionando.
+- **Encuadre de la pareja:** rectángulo azul con la zona que ve la otra persona y botón en la barra superior para centrar tu vista en su encuadre.
+- **Colocación centrada:** emojis y formas aparecen centrados en el área visible, sin resetear el zoom ni el paneo.
+- **Recorte del fondo más nítido:** vista previa a alta resolución con rejilla de regla de tercios.
+- **Barra de colocación compacta** (solo Cancelar/Colocar).
+
+### Cambiado
+- **Lienzo estable:** el tablero queda anclado y la barra inferior flota; ya no se redimensiona ni se recentra al abrir paneles.
+
+### Corregido
+- La vista ya no se mueve sola al **apoyar o levantar un dedo** durante un pellizco.
+- El emoji/forma colocado ya no salta de posición al confirmar con el lienzo ampliado o reducido.
+
+### Notas
+- Compatible entre versiones: los mensajes de encuadre nuevos se ignoran en versiones antiguas.
+- El encuadre de la pareja se comparte desde la pantalla de dibujo, con ambos teléfonos en la misma sala.
+
 ## [0.13.1] — 2026-12-06 · versionCode 29
 
 ### Corregido
