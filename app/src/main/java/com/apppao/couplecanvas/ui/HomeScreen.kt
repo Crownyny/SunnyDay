@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -61,10 +63,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.apppao.couplecanvas.PaoViewModel
+import com.apppao.couplecanvas.TitleStyle
 import com.apppao.couplecanvas.WallpaperTarget
 import com.apppao.couplecanvas.sync.SyncStatus
 import com.apppao.couplecanvas.wallpaper.PaoWallpaperService
@@ -81,6 +86,69 @@ private fun nextTitleIndex(current: Int, size: Int): Int {
         next = Random.nextInt(size)
     }
     return next
+}
+
+/** Cita editorial: serif con degradado suave y línea con corazón. */
+@Composable
+internal fun EditorialTitle(message: String) {
+    val gradient = Brush.linearGradient(
+        listOf(
+            MaterialTheme.colorScheme.primary,
+            Color(0xFF7A5CC0)
+        )
+    )
+    val gold = Color(0xFFC9A27E)
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = "“",
+            fontFamily = FontFamily.Serif,
+            fontSize = 54.sp,
+            lineHeight = 34.sp,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+        )
+        Text(
+            text = message.ifBlank { "Tú y yo, siempre." },
+            style = TextStyle(
+                brush = gradient,
+                fontFamily = FontFamily.Serif,
+                fontSize = 30.sp,
+                fontWeight = FontWeight.Medium,
+                lineHeight = 38.sp
+            ),
+            textAlign = TextAlign.Center,
+            maxLines = 4,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(0.6f),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(1.dp)
+                    .background(gold)
+            )
+            Icon(
+                imageVector = Icons.Default.Favorite,
+                contentDescription = null,
+                tint = gold,
+                modifier = Modifier
+                    .padding(horizontal = 8.dp)
+                    .size(14.dp)
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(1.dp)
+                    .background(gold)
+            )
+        }
+    }
 }
 
 @Composable
@@ -100,7 +168,7 @@ fun HomeScreen(
 
     val phrases = remember(vm.titleMessages, vm.authorId) {
         vm.titleMessages
-            .filter { it.author != vm.authorId }
+            .filter { it.author != vm.authorId && !vm.isQuote(it) }
             .map { it.text }
             .distinct()
     }
@@ -159,36 +227,42 @@ fun HomeScreen(
             .padding(horizontal = 24.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        val currentTitle = phrases.getOrNull(titleIndex) ?: "Te amuu <3"
-        val titleFontSize = when {
-            currentTitle.length <= 22 -> 34.sp
-            currentTitle.length <= 32 -> 30.sp
-            currentTitle.length <= 42 -> 26.sp
-            else -> 22.sp
-        }
+        if (vm.titleStyle == TitleStyle.Editorial) {
+            EditorialTitle(message = vm.partnerQuote ?: "Tú y yo, siempre.")
+        } else {
+            val currentTitle = phrases.getOrNull(titleIndex) ?: "Te amuu <3"
+            val titleFontSize = when {
+                currentTitle.length <= 22 -> 34.sp
+                currentTitle.length <= 32 -> 30.sp
+                currentTitle.length <= 42 -> 26.sp
+                else -> 22.sp
+            }
 
-        Text(
-            text = currentTitle,
-            fontSize = titleFontSize,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary,
-            textAlign = TextAlign.Center,
-            maxLines = 3,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable {
-                    titleIndex = nextTitleIndex(titleIndex, phrases.size)
-                }
-        )
+            Text(
+                text = currentTitle,
+                fontSize = titleFontSize,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.Center,
+                maxLines = 3,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        titleIndex = nextTitleIndex(titleIndex, phrases.size)
+                    }
+            )
+        }
         Text(
             text = "Un lienzo para los dos",
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Text(
-            text = "toca el título para otra frase",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
-        )
+        if (vm.titleStyle == TitleStyle.Rotating) {
+            Text(
+                text = "toca el título para otra frase",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+            )
+        }
 
         Spacer(Modifier.height(6.dp))
 

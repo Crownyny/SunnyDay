@@ -50,13 +50,19 @@ class SupabaseRealtime(
     @Volatile
     private var lastMessageAt = 0L
 
+    @Volatile
+    private var reconnectAttempt = 0
+
     private val reconnectRunnable = Runnable {
         if (!closedByUser) openSocket()
     }
 
     private val heartbeatRunnable = object : Runnable {
         override fun run() {
-            val now = System.currentTimeMillis()
+            // Heartbeat del protocolo Phoenix. El servidor responde con
+            // `phx_reply`, que refresca `lastMessageAt` en onMessage(). No se
+            // emite un broadcast `Ping` al canal: eso reenviaba datos a todos
+            // los pares cada minuto (tráfico O(N) que agotó la cuota).
             sendRaw(
                 buildJsonObject {
                     put("topic", "phoenix")
@@ -66,15 +72,12 @@ class SupabaseRealtime(
                 }
             )
 
-            if (connected) {
-                // Eco propio: si el servidor no lo devuelve, el canal está muerto.
-                send(SyncMessage(type = SyncMessageType.Ping.key))
-
-                if (now - lastMessageAt > 120_000) {
-                    Log.w("PaoRealtime", "Canal sin respuesta; reconectando")
-                    forceReconnect()
-                    return
-                }
+            if (connected &&
+                System.currentTimeMillis() - lastMessageAt > 120_000
+            ) {
+                Log.w("PaoRealtime", "Canal sin respuesta; reconectando")
+                forceReconnect()
+                return
             }
 
             handler.postDelayed(this, 60_000)
@@ -95,11 +98,13 @@ class SupabaseRealtime(
 
     fun connect() {
         closedByUser = false
+        reconnectAttempt = 0
         openSocket()
     }
 
     fun reconnectNow() {
         if (closedByUser) return
+        reconnectAttempt = 0
         forceReconnect()
     }
 
@@ -114,9 +119,16 @@ class SupabaseRealtime(
     }
 
     private fun openSocket() {
+        // Cancela el socket anterior antes de abrir uno nuevo. Antes se
+        // reemplazaba la referencia sin cerrar el viejo, y con reconexiones
+        // solapadas se acumulaban conexiones (pico de 20 con dos teléfonos).
+        val previous = socket
+        socket = null
+        handler.removeCallbacks(reconnectRunnable)
         connected = false
         lastMessageAt = System.currentTimeMillis()
         handler.post { onStatus(SyncStatus.Connecting) }
+        previous?.cancel()
         val request = Request.Builder().url(wsUrl).build()
         socket = client.newWebSocket(request, listener)
     }
@@ -125,17 +137,32 @@ class SupabaseRealtime(
         handler.removeCallbacks(heartbeatRunnable)
         handler.removeCallbacks(reconnectRunnable)
         connected = false
-        socket?.cancel()
+        val old = socket
         socket = null
+        old?.cancel()
         if (!closedByUser) {
             handler.post { onStatus(SyncStatus.Connecting) }
             handler.postDelayed(reconnectRunnable, 500)
         }
     }
 
+    /**
+     * Programa la reconexión con backoff exponencial acotado (3 s … 60 s).
+     * Evita el bucle de reintento fijo cada 3 s que generaba logs y tráfico
+     * constantes cuando el servidor rechazaba o caía la conexión.
+     */
+    private fun scheduleReconnect() {
+        if (closedByUser) return
+        val delay = RealtimePolicy.reconnectDelayMs(reconnectAttempt)
+        reconnectAttempt++
+        handler.removeCallbacks(reconnectRunnable)
+        handler.postDelayed(reconnectRunnable, delay)
+    }
+
     private val listener = object : WebSocketListener() {
 
         override fun onOpen(webSocket: WebSocket, response: Response) {
+            if (webSocket !== socket) return
             val join = buildJsonObject {
                 put("topic", topic)
                 put("event", "phx_join")
@@ -166,6 +193,7 @@ class SupabaseRealtime(
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
+            if (webSocket !== socket) return
             lastMessageAt = System.currentTimeMillis()
             runCatching {
                 val root = json.parseToJsonElement(text).jsonObject
@@ -178,6 +206,7 @@ class SupabaseRealtime(
                             ?.content
                         if (status == "ok") {
                             connected = true
+                            reconnectAttempt = 0
                             lastMessageAt = System.currentTimeMillis()
                             handler.post { onStatus(SyncStatus.Connected) }
                         }
@@ -199,23 +228,23 @@ class SupabaseRealtime(
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            if (webSocket !== socket) return
             connected = false
             handler.removeCallbacks(heartbeatRunnable)
             Log.w("PaoRealtime", "WebSocket falló", t)
             if (!closedByUser) {
                 handler.post { onStatus(SyncStatus.Disconnected) }
-                handler.removeCallbacks(reconnectRunnable)
-                handler.postDelayed(reconnectRunnable, 3_000)
+                scheduleReconnect()
             }
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            if (webSocket !== socket) return
             connected = false
             handler.removeCallbacks(heartbeatRunnable)
             if (!closedByUser) {
                 handler.post { onStatus(SyncStatus.Disconnected) }
-                handler.removeCallbacks(reconnectRunnable)
-                handler.postDelayed(reconnectRunnable, 3_000)
+                scheduleReconnect()
             }
         }
     }

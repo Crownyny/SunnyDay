@@ -23,11 +23,13 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -44,19 +46,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.apppao.couplecanvas.PaoViewModel
+import com.apppao.couplecanvas.TitleStyle
 import com.apppao.couplecanvas.model.TitleMessage
 
 @Composable
 fun MessagesScreen(vm: PaoViewModel, onBack: () -> Unit) {
     val context = LocalContext.current
     var newText by remember { mutableStateOf("") }
+    var quoteText by remember(vm.myQuote?.text) { mutableStateOf(vm.myQuote?.text ?: "") }
     var editing by remember { mutableStateOf<TitleMessage?>(null) }
     var deleting by remember { mutableStateOf<TitleMessage?>(null) }
     val myMessages = remember(vm.titleMessages, vm.authorId, vm.profile) {
         if (vm.profile == null) {
             emptyList()
         } else {
-            vm.titleMessages.filter { it.author == vm.authorId }
+            vm.titleMessages.filter { it.author == vm.authorId && !vm.isQuote(it) }
         }
     }
 
@@ -88,10 +92,43 @@ fun MessagesScreen(vm: PaoViewModel, onBack: () -> Unit) {
 
         Column(modifier = Modifier.padding(horizontal = 16.dp)) {
             Text(
-                text = "Aquí gestionas tus mensajes. Los que escribas aparecen en el inicio de la otra persona.",
+                text = "Aquí eliges lo que aparece en el inicio de la otra persona: frases que rotan o una cita única.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (vm.titleStyle == TitleStyle.Rotating) {
+                    Button(
+                        onClick = { vm.updateTitleStyle(TitleStyle.Rotating) },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp)
+                    ) { Text("Frases") }
+                } else {
+                    OutlinedButton(
+                        onClick = { vm.updateTitleStyle(TitleStyle.Rotating) },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp)
+                    ) { Text("Frases") }
+                }
+                if (vm.titleStyle == TitleStyle.Editorial) {
+                    Button(
+                        onClick = { vm.updateTitleStyle(TitleStyle.Editorial) },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp)
+                    ) { Text("Cita editorial") }
+                } else {
+                    OutlinedButton(
+                        onClick = { vm.updateTitleStyle(TitleStyle.Editorial) },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp)
+                    ) { Text("Cita editorial") }
+                }
+            }
 
             if (vm.roomCode == null) {
                 Spacer(Modifier.height(8.dp))
@@ -102,51 +139,94 @@ fun MessagesScreen(vm: PaoViewModel, onBack: () -> Unit) {
                 )
             }
 
-            if (vm.profile == null) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = "Primero elige quién eres en la pantalla «Pareja» para separar tus mensajes.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
-                )
-            }
-
             Spacer(Modifier.height(12.dp))
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = newText,
-                    onValueChange = { newText = it.take(80) },
-                    modifier = Modifier.weight(1f),
-                    placeholder = { Text("Escribe un mensaje") },
-                    singleLine = true,
-                    enabled = vm.profile != null && vm.roomCode != null
+            if (vm.titleStyle == TitleStyle.Editorial) {
+                Text(
+                    text = "Escribe tu cita para ${vm.partnerName}. Aparecerá en su inicio.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Spacer(Modifier.width(8.dp))
-                IconButton(
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = quoteText,
+                    onValueChange = { quoteText = it.take(120) },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text("Escribe tu cita") },
+                    maxLines = 3,
+                    enabled = vm.roomCode != null
+                )
+                Spacer(Modifier.height(8.dp))
+                Button(
                     onClick = {
-                        vm.addTitleMessage(newText) { ok ->
-                            if (ok) {
-                                newText = ""
-                                Toast.makeText(
-                                    context,
-                                    "Mensaje añadido",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            } else {
-                                Toast.makeText(
-                                    context,
-                                    "No se pudo añadir el mensaje",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
+                        vm.saveMyQuote(quoteText) { ok ->
+                            Toast.makeText(
+                                context,
+                                if (ok) "Cita guardada" else "No se pudo guardar la cita",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
                     },
-                    enabled = newText.isNotBlank() &&
-                        vm.profile != null &&
-                        vm.roomCode != null
+                    enabled = quoteText.isNotBlank() && vm.roomCode != null,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = "Añadir mensaje")
+                    Text("Guardar cita")
+                }
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    text = "Así lo verá ${vm.partnerName}:",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    )
+                ) {
+                    EditorialTitle(
+                        message = quoteText.ifBlank { "Tú y yo, siempre." }
+                    )
+                }
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = newText,
+                        onValueChange = { newText = it.take(80) },
+                        modifier = Modifier.weight(1f),
+                        placeholder = { Text("Escribe un mensaje") },
+                        singleLine = true,
+                        enabled = vm.profile != null && vm.roomCode != null
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    IconButton(
+                        onClick = {
+                            vm.addTitleMessage(newText) { ok ->
+                                if (ok) {
+                                    newText = ""
+                                    Toast.makeText(
+                                        context,
+                                        "Mensaje añadido",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        "No se pudo añadir el mensaje",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        },
+                        enabled = newText.isNotBlank() &&
+                            vm.profile != null &&
+                            vm.roomCode != null
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "Añadir mensaje")
+                    }
                 }
             }
 
@@ -160,6 +240,7 @@ fun MessagesScreen(vm: PaoViewModel, onBack: () -> Unit) {
             }
         }
 
+        if (vm.titleStyle == TitleStyle.Rotating) {
         Spacer(Modifier.height(12.dp))
 
         if (myMessages.isEmpty()) {
@@ -214,6 +295,7 @@ fun MessagesScreen(vm: PaoViewModel, onBack: () -> Unit) {
                     }
                 }
             }
+        }
         }
     }
 

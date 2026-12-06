@@ -74,6 +74,19 @@ enum class AppProfile(val key: String, val label: String) {
     }
 }
 
+/** Estilo del título del inicio: frases que rotan o una cita fija. */
+enum class TitleStyle(val key: String) {
+    Rotating("rotating"),
+    Editorial("editorial");
+
+    companion object {
+        fun fromKey(key: String?): TitleStyle? = entries.firstOrNull { it.key == key }
+    }
+}
+
+/** Las citas se guardan como mensajes cuyo id empieza por este prefijo. */
+private const val QUOTE_PREFIX = "quote-"
+
 /** Resultado intermedio de colocar una foto: para enviar y archivar. */
 private class PhotoLayerResult(
     val previous: List<Stroke>,
@@ -256,6 +269,82 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
 
     var titleMessages by mutableStateOf<List<TitleMessage>>(emptyList())
         private set
+
+    /** Estilo del título del inicio: frases que rotan o cita única. */
+    var titleStyle by mutableStateOf(
+        TitleStyle.fromKey(preferences.getString("title_style", null))
+            ?: TitleStyle.Editorial
+    )
+        private set
+
+    fun updateTitleStyle(style: TitleStyle) {
+        titleStyle = style
+        preferences.edit().putString("title_style", style.key).apply()
+    }
+
+    /** Mi cita (una por persona), marcada con el prefijo `quote-`. */
+    val myQuote: TitleMessage?
+        get() = titleMessages.firstOrNull {
+            it.id.startsWith(QUOTE_PREFIX) && it.author == authorId
+        }
+
+    /** Cita que me ha escrito la otra persona. */
+    val partnerQuote: String?
+        get() = titleMessages.firstOrNull {
+            it.id.startsWith(QUOTE_PREFIX) && it.author != authorId
+        }?.text
+
+    fun isQuote(message: TitleMessage): Boolean = message.id.startsWith(QUOTE_PREFIX)
+
+    fun saveMyQuote(text: String, onResult: (Boolean) -> Unit) {
+        val trimmed = text.trim().take(120)
+        if (trimmed.isEmpty()) return onResult(false)
+        val api = ensureMessageApi() ?: return onResult(false)
+        val existing = myQuote
+        val now = System.currentTimeMillis()
+        val newId = if (existing == null) QUOTE_PREFIX + UUID.randomUUID() else null
+
+        viewModelScope.launch {
+            val ok = runCatching {
+                if (existing != null) {
+                    api.updateMessage(existing, trimmed, now, authorId)
+                } else {
+                    api.addMessage(
+                        TitleMessage(
+                            id = newId!!,
+                            author = authorId,
+                            text = trimmed,
+                            createdAt = now,
+                            updatedAt = now
+                        )
+                    )
+                }
+                true
+            }.onFailure {
+                messagesAvailable = false
+                Log.w("PaoMessages", "No se pudo guardar la cita", it)
+            }.getOrDefault(false)
+
+            if (ok) {
+                val updated = if (existing != null) {
+                    titleMessages.map {
+                        if (it.id == existing.id) it.copy(text = trimmed, updatedAt = now) else it
+                    }
+                } else {
+                    titleMessages + TitleMessage(
+                        id = newId!!,
+                        author = authorId,
+                        text = trimmed,
+                        createdAt = now,
+                        updatedAt = now
+                    )
+                }
+                applyMessages(updated)
+                messagesAvailable = true
+            }
+            onResult(ok)
+        }
+    }
 
     var messagesAvailable by mutableStateOf(true)
         private set

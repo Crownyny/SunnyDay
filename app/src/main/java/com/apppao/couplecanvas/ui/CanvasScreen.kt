@@ -119,6 +119,7 @@ import com.apppao.couplecanvas.model.Stroke as DrawStroke
 import com.apppao.couplecanvas.model.StrokeTool
 import com.apppao.couplecanvas.model.isTool
 import com.apppao.couplecanvas.model.outline
+import com.apppao.couplecanvas.sync.RealtimePolicy
 import com.apppao.couplecanvas.sync.SyncStatus
 import com.apppao.couplecanvas.sync.ViewportRect
 import kotlinx.coroutines.Dispatchers
@@ -378,7 +379,7 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
             val scale = viewScale
             val changed = offset != lastOffset || scale != lastScale
             val now = System.currentTimeMillis()
-            if (changed || now - lastSentAt >= 2_000L) {
+            if (RealtimePolicy.shouldSendViewport(changed, now, lastSentAt)) {
                 lastOffset = offset
                 lastScale = scale
                 lastSentAt = now
