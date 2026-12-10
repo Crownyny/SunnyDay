@@ -18,6 +18,15 @@ val AppPalette = listOf(
     Color(0xFFE53935)
 )
 
+/**
+ * Fondo del «escritorio» alrededor del lienzo. Debe contrastar con todos los
+ * fondos de [BackgroundPalette] para que se vea qué zona no es trazable.
+ */
+val CanvasDesk = Color(0xFFEADDE3)
+
+/** Borde sutil del lienzo: marca dónde empieza el área trazable. */
+val CanvasPageBorder = Color(0x332A1A20)
+
 /** Fondos suaves para el lienzo. */
 val BackgroundPalette = listOf(
     Color(0xFFFFFFFF),

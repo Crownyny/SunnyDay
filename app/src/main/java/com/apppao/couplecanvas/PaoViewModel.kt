@@ -15,19 +15,28 @@ import androidx.core.content.ContextCompat
 import com.apppao.couplecanvas.data.DrawingRepository
 import com.apppao.couplecanvas.data.DefaultTitleMessages
 import com.apppao.couplecanvas.data.GallerySaver
+import com.apppao.couplecanvas.data.TimeLapseConfig
+import com.apppao.couplecanvas.data.TimeLapseEncoder
+import com.apppao.couplecanvas.data.VideoSaver
+import com.apppao.couplecanvas.data.buildTimeLapseModel
 import com.apppao.couplecanvas.data.HistoryRepository
+import com.apppao.couplecanvas.data.ImageFailureCache
+import com.apppao.couplecanvas.data.MessagesCachePolicy
 import com.apppao.couplecanvas.data.WallpaperCrop
+import com.apppao.couplecanvas.data.commitPhotoLayer
 import com.apppao.couplecanvas.data.notifyDrawingUpdated
 import com.apppao.couplecanvas.model.Drawing
 import com.apppao.couplecanvas.model.HistoryRecord
 import com.apppao.couplecanvas.model.Stroke
 import com.apppao.couplecanvas.model.StrokeTool
 import com.apppao.couplecanvas.model.TitleMessage
+import com.apppao.couplecanvas.model.clampedToDrawableArea
 import com.apppao.couplecanvas.model.isContent
 import com.apppao.couplecanvas.model.isDayMarker
 import com.apppao.couplecanvas.model.isTool
 import com.apppao.couplecanvas.service.KeepAliveService
 import com.apppao.couplecanvas.sync.MergeEngine
+import com.apppao.couplecanvas.sync.PendingRetryTracker
 import com.apppao.couplecanvas.sync.PrefsStore
 import com.apppao.couplecanvas.sync.StrokeDrawOrder
 import com.apppao.couplecanvas.sync.SupabaseApi
@@ -45,9 +54,11 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
+import kotlin.math.roundToInt
 
 enum class WallpaperTarget(val key: String) {
     Home("home"),
@@ -89,7 +100,7 @@ private const val QUOTE_PREFIX = "quote-"
 
 /** Resultado intermedio de colocar una foto: para enviar y archivar. */
 private class PhotoLayerResult(
-    val previous: List<Stroke>,
+    val previousIds: List<String>,
     val layer: Stroke,
     val bytes: ByteArray
 )
@@ -244,6 +255,10 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         private set
 
     var canRedo by mutableStateOf(false)
+        private set
+
+    /** Progreso (0..1) de la exportación del time-lapse; null si no hay ninguna en curso. */
+    var timeLapseProgress by mutableStateOf<Float?>(null)
         private set
 
     var recentColors by mutableStateOf(loadRecentColors())
@@ -410,6 +425,9 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         }
     })
     private val downloadingImages = mutableSetOf<String>()
+    private val retryingIds = PendingRetryTracker()
+    private val imageFailures = ImageFailureCache()
+    private var messagesLoadedAt = 0L
     private var historyLoaded = false
     private var seedingDefaults = false
 
@@ -466,8 +484,12 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 override fun onStatus(status: SyncStatus) {
+                    // Solo en la transición a conectado: cada heartbeat produce
+                    // un reply y antes re-disparaba RPC de mensajes y broadcast
+                    // de perfil cada 60 s (≈1.440 de cada uno al día).
+                    val wasConnected = syncStatus == SyncStatus.Connected
                     syncStatus = status
-                    if (status == SyncStatus.Connected) {
+                    if (status == SyncStatus.Connected && !wasConnected) {
                         loadMessages()
                         retryPendingStrokes()
                         syncMyName()
@@ -493,7 +515,14 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun commitStroke(stroke: Stroke, canvasWidth: Int, canvasHeight: Int) {
-        val identified = stroke.copy(
+        // Todo lo visible en el tablero se puede dibujar. Los puntos que se
+        // salgan del área renderizable se pegan al borde (no se descartan):
+        // antes los trazos lejanos se perdían al re-renderizar.
+        val pageWidth = if (drawing.canvasWidth > 0) drawing.canvasWidth else canvasWidth
+        val pageHeight = if (drawing.canvasHeight > 0) drawing.canvasHeight else canvasHeight
+        val boundedStroke = stroke.clampedToDrawableArea(pageWidth, pageHeight)
+
+        val identified = boundedStroke.copy(
             id = UUID.randomUUID().toString(),
             sender = peerId,
             createdAt = System.currentTimeMillis()
@@ -639,9 +668,12 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         updateKeepAliveService()
         if (roomCode == null) {
             historyLoaded = true
-            ensureToday()
-            return
         }
+        // Al volver a la app hay que comprobar el cambio de día aunque el canal
+        // siga conectado (keep-alive): antes solo se hacía al dibujar o al
+        // reconectar, así que el lienzo podía seguir mostrando el día anterior.
+        ensureToday()
+        if (roomCode == null) return
         // Solo reconectar si el canal no está vivo. Si sigue conectado, ya está
         // al día (el WebSocket no perdió mensajes) y reconectar forzaría una
         // descarga completa innecesaria (egress). Esto evita bajar todo el
@@ -673,10 +705,12 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
      * que lo guardó. Si la red falla, no se descarta al reconectar.
      */
     private fun sendLocalStroke(stroke: Stroke) {
-        sync.markPending(stroke.id)
+        val token = sync.markPending(stroke.id)
         syncManager.sendStroke(stroke) { ok ->
             if (ok) {
-                sync.clearPending(stroke.id)
+                // Solo limpia si nadie volvió a marcar este id (undo→redo)
+                // mientras la subida estaba en vuelo.
+                sync.clearPendingIfCurrent(stroke.id, token)
             } else {
                 retryPending(stroke, 5_000)
             }
@@ -725,14 +759,27 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         sendStartDay(marker)
     }
 
+    /**
+     * Reintenta un trazo con backoff. Solo hay una cadena activa por id: sin
+     * esto, cada «conectado» abría otra cadena para el mismo trazo y los RPC
+     * fallidos (y sus logs) se multiplicaban.
+     */
     private fun retryPending(stroke: Stroke, delayMs: Long) {
+        if (!retryingIds.tryStart(stroke.id)) return
         viewModelScope.launch {
             delay(delayMs)
-            if (!sync.isPending(stroke.id)) return@launch
+            if (!sync.isPending(stroke.id)) {
+                retryingIds.finish(stroke.id)
+                return@launch
+            }
+            val token = sync.generationOf(stroke.id) ?: 0L
             syncManager.persistStroke(stroke) { ok ->
                 if (ok) {
-                    sync.clearPending(stroke.id)
+                    sync.clearPendingIfCurrent(stroke.id, token)
+                    retryingIds.finish(stroke.id)
                 } else {
+                    // Se libera para que la recursión vuelva a tomarlo.
+                    retryingIds.finish(stroke.id)
                     retryPending(stroke, (delayMs * 2).coerceAtMost(60_000))
                 }
             }
@@ -750,9 +797,14 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         drawing.strokes
             .filter { sync.isPending(it.id) }
             .forEach { stroke ->
+                // Contrato simétrico con retryPending: se adquiere antes del
+                // RPC para que dos transiciones seguidas no lo dupliquen.
+                if (!retryingIds.tryStart(stroke.id)) return@forEach
+                val token = sync.generationOf(stroke.id) ?: 0L
                 syncManager.persistStroke(stroke) { ok ->
+                    retryingIds.finish(stroke.id)
                     if (ok) {
-                        sync.clearPending(stroke.id)
+                        sync.clearPendingIfCurrent(stroke.id, token)
                     } else {
                         retryPending(stroke, 5_000)
                     }
@@ -765,10 +817,12 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         messageApi = room?.takeIf { it.isNotBlank() }?.let {
             SupabaseApi(BuildConfig.SUPABASE_URL, BuildConfig.SUPABASE_KEY, it)
         }
+        // Al cambiar de sala la caché de mensajes no aplica.
+        messagesLoadedAt = 0L
         if (messageApi == null) {
             titleMessages = emptyList()
         } else {
-            loadMessages()
+            loadMessages(force = true)
         }
     }
 
@@ -781,8 +835,13 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         ).also { messageApi = it }
     }
 
-    fun loadMessages() {
+    fun loadMessages(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!MessagesCachePolicy.shouldLoad(now, messagesLoadedAt, force)) return
         val api = ensureMessageApi() ?: return
+        // Se sella antes de la petición para no lanzar dos en paralelo; si
+        // falla se libera para poder reintentar de inmediato.
+        messagesLoadedAt = now
         viewModelScope.launch {
             runCatching { api.fetchMessages() }
                 .onSuccess { messages ->
@@ -792,6 +851,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
                     maybeSeedDefaultMessages()
                 }
                 .onFailure {
+                    messagesLoadedAt = 0L
                     messagesAvailable = false
                     Log.w("PaoMessages", "No se pudieron cargar los mensajes", it)
                 }
@@ -849,7 +909,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
 
             if (ok) {
                 preferences.edit().putBoolean(prefKey, true).apply()
-                loadMessages()
+                loadMessages(force = true)
             }
             seedingDefaults = false
         }
@@ -1065,7 +1125,12 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
                         if (drawing.canvasWidth > 0) drawing.canvasWidth else metrics.widthPixels
                     val height =
                         if (drawing.canvasHeight > 0) drawing.canvasHeight else metrics.heightPixels
-                    val bitmap = repository.renderToBitmap(drawing, width, height)
+                    // Igual que el historial: se guarda el dibujo completo,
+                    // incluidos los trazos del margen.
+                    val bitmap = repository.renderContent(
+                        drawing,
+                        maxDimension = maxOf(width, height, 1)
+                    ).bitmap
                     GallerySaver.save(app, bitmap)
                     bitmap.recycle()
                     true
@@ -1073,6 +1138,66 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
             }
             onResult(ok)
         }
+    }
+
+    /**
+     * Exporta el dibujo como un vídeo time-lapse (MP4) y lo guarda en
+     * Movies/SunnyDay. Reproduce los trazos en orden cronológico (por
+     * `createdAt`, con `seq` de desempate) y mantiene el dibujo completo al
+     * final. Requiere al menos un trazo animado.
+     */
+    fun exportTimeLapse(drawing: Drawing, onResult: (Boolean) -> Unit) {
+        if (timeLapseProgress != null) return
+        val model = buildTimeLapseModel(drawing, TimeLapseConfig())
+        if (model.animated.isEmpty()) {
+            onResult(false)
+            return
+        }
+
+        val app = getApplication<Application>()
+        val (width, height) = timeLapseSize(drawing)
+        viewModelScope.launch {
+            timeLapseProgress = 0f
+            val ok = withContext(Dispatchers.IO) {
+                val outFile = File(
+                    app.cacheDir,
+                    "sunnyday_timelapse_${System.currentTimeMillis()}.mp4"
+                )
+                try {
+                    runCatching {
+                        val success = TimeLapseEncoder().encode(
+                            outFile, width, height, model
+                        ) { strokeCount ->
+                            val frame = model.drawingAt(drawing, strokeCount)
+                            val bitmap = repository.renderToBitmap(frame, width, height)
+                            val done = strokeCount.toFloat() / model.animated.size.coerceAtLeast(1)
+                            // El render llega a 0,9; el resto se reserva al guardado.
+                            timeLapseProgress = (done * 0.9f).coerceIn(0f, 0.9f)
+                            bitmap
+                        }
+                        if (!success) error("No se pudo codificar el vídeo")
+                        timeLapseProgress = 0.95f
+                        VideoSaver.save(app, outFile)
+                        true
+                    }.getOrDefault(false)
+                } finally {
+                    outFile.delete()
+                }
+            }
+            timeLapseProgress = null
+            onResult(ok)
+        }
+    }
+
+    /** Dimensiones del vídeo: el tablero 3:4 escalado a 1080 px de lado mayor, en píxeles pares. */
+    private fun timeLapseSize(drawing: Drawing): Pair<Int, Int> {
+        val sourceWidth = if (drawing.canvasWidth > 0) drawing.canvasWidth else 1080
+        val sourceHeight = if (drawing.canvasHeight > 0) drawing.canvasHeight else 1440
+        val scale = 1080f / maxOf(sourceWidth, sourceHeight)
+        val width = (sourceWidth * scale).roundToInt().coerceAtLeast(2)
+        val height = (sourceHeight * scale).roundToInt().coerceAtLeast(2)
+        // H.264 exige dimensiones pares.
+        return (width - (width % 2)) to (height - (height % 2))
     }
 
     fun setBackgroundPhoto(
@@ -1175,24 +1300,20 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
                         imageOffsetX = storedOffsetX,
                         imageOffsetY = storedOffsetY
                     )
-                    val previous = if (asBackground) {
-                        drawing.strokes.filter { it.isTool(StrokeTool.Background) }
-                    } else {
-                        emptyList()
-                    }
-                    val baseStrokes = if (asBackground) {
-                        drawing.strokes.filterNot { it.isTool(StrokeTool.Background) }
-                    } else {
-                        drawing.strokes
-                    }
-
-                    drawing = drawing.copy(
-                        strokes = baseStrokes + layer,
-                        canvasWidth = if (drawing.canvasWidth > 0) drawing.canvasWidth else canvasWidth,
-                        canvasHeight = if (drawing.canvasHeight > 0) drawing.canvasHeight else canvasHeight
+                    // El id se marca pendiente en el mismo instante del commit
+                    // local (no tras la subida a Storage): así un cierre de la
+                    // app durante la subida no pierde la foto en el próximo fetch.
+                    val commit = commitPhotoLayer(
+                        drawing = drawing,
+                        layer = layer,
+                        asBackground = asBackground,
+                        canvasWidth = canvasWidth,
+                        canvasHeight = canvasHeight
                     )
+                    drawing = commit.drawing
+                    commit.pendingIds.forEach { sync.markPending(it) }
                     persist()
-                    PhotoLayerResult(previous, layer, bytes)
+                    PhotoLayerResult(commit.previousBackgroundIds, layer, bytes)
                 }.getOrNull()
             }
             if (result == null) {
@@ -1200,9 +1321,9 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
 
-            result.previous.forEach {
-                sync.clearPending(it.id)
-                syncManager.sendUndo(it.id)
+            result.previousIds.forEach {
+                sync.clearPending(it)
+                syncManager.sendUndo(it)
             }
             // La foto ya está guardada en local: desbloquea la UI y sube la
             // imagen a Storage en segundo plano para no enviar base64 por el
@@ -1278,6 +1399,10 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun ensureToday() {
+        // Antes de fusionar el historial no se reinicia: el estado remoto podría
+        // re-añadir los trazos del día anterior y deshacer el reinicio. En modo
+        // sala, applyHistory vuelve a llamar a ensureToday al terminar.
+        if (roomCode != null && !historyLoaded) return
         viewModelScope.launch {
             dayResetMutex.withLock {
                 resetDayIfNeeded()
@@ -1287,6 +1412,9 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun resetDayIfNeeded() {
         val today = LocalDate.now().toString()
+        // Acota las lápidas una vez por día, aunque el marcador ya venga del
+        // día siguiente (teléfonos con relojes desfasados).
+        sync.rotateDeletedIfNeeded(today)
         val marker = drawing.strokes.lastOrNull { it.isDayMarker }
         val markerDay = marker?.dayKey
 
@@ -1316,8 +1444,9 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
 
         val newMarker = dayMarker(today)
         drawing = drawing.copy(strokes = listOf(newMarker) + newStrokes)
-        // Nuevo día: las lápidas de ayer ya no aplican.
-        sync.clearDeleted()
+        // Las lápidas del día archivado ya no aplican. Las de HOY se conservan:
+        // si el otro teléfono reenvía algo que deshicimos hoy, no debe resucitar.
+        sync.unmarkDeleted(oldStrokes.map { it.id })
         val keepPending = (newStrokes.map { it.id } + newMarker.id).toSet()
         sync.retainPending(keepPending)
         sync.setPendingDayResetMarker(newMarker.id)
@@ -1468,7 +1597,6 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
                 pendingIds = sync.pendingIds,
                 pendingDayResetMarkerId = sync.pendingDayResetMarkerId(),
                 initialized = initialized,
-                now = System.currentTimeMillis(),
                 deletedIds = sync.deletedIds
             )
 
@@ -1491,12 +1619,19 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun applyRemoteStroke(stroke: Stroke) {
-        val startOfToday = MergeEngine.startOfTodayMs(System.currentTimeMillis())
-        val merge = MergeEngine.mergeRemoteStroke(drawing.strokes, stroke, startOfToday, sync.deletedIds)
+        val merge = MergeEngine.mergeRemoteStroke(drawing.strokes, stroke, sync.deletedIds)
         if (merge.strokes == drawing.strokes) return
 
         merge.archiveStrokes?.let { old ->
-            archivePastDay(drawing.copy(strokes = old))
+            // El día reemplazado se archiva siempre, sin comparar con la fecha
+            // del receptor: en un cambio de día con relojes desfasados este
+            // teléfono aún puede estar en el día anterior. Si el marcador local
+            // estuviera corrupto, se usa el día entrante (válido).
+            val supersededDay = MergeEngine.archiveDayFor(old, stroke.dayKey)
+            if (supersededDay != null) {
+                val snapshot = drawing.copy(strokes = old)
+                viewModelScope.launch { archiveSnapshot(supersededDay, snapshot) }
+            }
         }
         merge.toUndo.forEach { id ->
             sync.clearPending(id)
@@ -1508,7 +1643,8 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         if (merge.archiveStrokes == null) {
             clearRedo()
         } else {
-            sync.clearDeleted()
+            // Solo se descartan las lápidas del día reemplazado, no las de hoy.
+            sync.unmarkDeleted(merge.archiveStrokes.orEmpty().map { it.id })
         }
 
         drawing = drawing.copy(strokes = merge.strokes)
@@ -1524,8 +1660,13 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
      * una vez y se guarda en local.
      */
     private fun ensureImagesDownloaded() {
-        val targets = drawing.strokes.filter {
-            it.imageUrl != null && it.imageBase64 == null && it.id !in downloadingImages
+        val now = System.currentTimeMillis()
+        val targets = drawing.strokes.filter { stroke ->
+            val url = stroke.imageUrl
+            url != null &&
+                stroke.imageBase64 == null &&
+                stroke.id !in downloadingImages &&
+                !imageFailures.isBlocked(url, now)
         }
         if (targets.isEmpty()) return
         targets.forEach { stroke ->
@@ -1535,7 +1676,13 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
             viewModelScope.launch {
                 val bytes = withContext(Dispatchers.IO) { downloadImageBytes(url) }
                 downloadingImages -= id
-                if (bytes == null) return@launch
+                if (bytes == null) {
+                    // No reintentar en cada merge durante un rato si la URL
+                    // está rota (evita GETs y logs sin límite).
+                    imageFailures.markFailed(url, System.currentTimeMillis())
+                    return@launch
+                }
+                imageFailures.markSuccess(url)
                 val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
                 val current = drawing.strokes.firstOrNull { it.id == id }
                 if (current == null || current.imageBase64 != null) return@launch
@@ -1610,7 +1757,10 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
                     if (snapshot.canvasWidth > 0) snapshot.canvasWidth else metrics.widthPixels
                 val bitmapHeight =
                     if (snapshot.canvasHeight > 0) snapshot.canvasHeight else metrics.heightPixels
-                val bitmap = repository.renderToBitmap(snapshot, bitmapWidth, bitmapHeight)
+                val bitmap = repository.renderContent(
+                    snapshot,
+                    maxDimension = maxOf(bitmapWidth, bitmapHeight, 1)
+                ).bitmap
                 repository.savePng(bitmap)
                 bitmap.recycle()
 

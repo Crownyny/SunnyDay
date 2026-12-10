@@ -36,27 +36,32 @@ class PaoBackgroundWorker(
         val drawing = repository.load()
         val markerDay = drawing.strokes.lastOrNull { it.isDayMarker }?.dayKey
         val today = LocalDate.now().toString()
-        val api = SupabaseApi(BuildConfig.SUPABASE_URL, BuildConfig.SUPABASE_KEY, room)
-        val author = authorId(prefs)
 
-        val remoteDays = runCatching { api.fetchHistoryDays() }.getOrNull()
-
+        // Archivo local (sin red, idempotente): se mantiene en cada pasada.
         if (markerDay != null && markerDay != today) {
             runCatching { history.archive(markerDay, drawing) }
         }
 
+        // La nube se consulta como máximo una vez al día: antes eran ≈96
+        // peticiones diarias por teléfono aunque no hubiera nada que hacer.
+        val syncedKey = "history_synced_$room"
+        if (!HistorySyncPolicy.shouldSyncToday(prefs.getString(syncedKey, null), today)) {
+            return Result.success()
+        }
+
+        val api = SupabaseApi(BuildConfig.SUPABASE_URL, BuildConfig.SUPABASE_KEY, room)
+        val author = authorId(prefs)
+        val remoteDays = runCatching { api.fetchHistoryDays() }.getOrNull()
+            ?: return Result.success() // sin red: se reintenta en la próxima pasada
+
+        var allOk = true
         val pending = mutableListOf<Pair<String, Drawing>>()
-        if (markerDay != null &&
-            markerDay != today &&
-            (remoteDays == null || markerDay !in remoteDays)
-        ) {
+        if (markerDay != null && markerDay != today && markerDay !in remoteDays) {
             pending += markerDay to drawing
         }
-        if (remoteDays != null) {
-            val local = history.localDrawings()
-            pending += local.filter { (day, _) ->
-                day !in remoteDays && pending.none { it.first == day }
-            }
+        val local = history.localDrawings()
+        pending += local.filter { (day, _) ->
+            day !in remoteDays && pending.none { it.first == day }
         }
 
         pending.forEach { (day, payload) ->
@@ -70,8 +75,15 @@ class PaoBackgroundWorker(
                     )
                 )
             }.onFailure {
+                allOk = false
                 Log.w("PaoHistory", "No se pudo subir el historial de $day", it)
             }
+        }
+
+        if (allOk) {
+            // Solo se marca el día como sincronizado si no hubo fallos de red;
+            // si algo falló, la próxima pasada lo reintenta.
+            prefs.edit().putString(syncedKey, today).apply()
         }
 
         return Result.success()

@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -44,6 +45,7 @@ fun MoreActionsSheet(
     onOverlayImage: () -> Unit,
     onRemovePhoto: () -> Unit,
     onSave: () -> Unit,
+    onTimeLapse: () -> Unit,
     onBackgroundColor: (Long) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -87,6 +89,11 @@ fun MoreActionsSheet(
                 icon = Icons.Default.Save,
                 title = "Guardar en galería",
                 onClick = onSave
+            )
+            ActionRow(
+                icon = Icons.Default.Movie,
+                title = "Exportar time-lapse",
+                onClick = onTimeLapse
             )
 
             Spacer(Modifier.height(18.dp))

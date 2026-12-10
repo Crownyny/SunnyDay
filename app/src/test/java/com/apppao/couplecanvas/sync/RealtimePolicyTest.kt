@@ -30,6 +30,24 @@ class RealtimePolicyTest {
     }
 
     @Test
+    fun `solo se anuncia conectado en la transicion`() {
+        // Cada heartbeat (60 s) produce un reply ok; no debe re-anunciar
+        // «conectado» ni re-disparar la carga de mensajes/perfil.
+        assertTrue(
+            RealtimePolicy.shouldNotifyConnected(wasConnected = false, replyStatus = "ok")
+        )
+        assertFalse(
+            RealtimePolicy.shouldNotifyConnected(wasConnected = true, replyStatus = "ok")
+        )
+        assertFalse(
+            RealtimePolicy.shouldNotifyConnected(wasConnected = false, replyStatus = "error")
+        )
+        assertFalse(
+            RealtimePolicy.shouldNotifyConnected(wasConnected = false, replyStatus = null)
+        )
+    }
+
+    @Test
     fun `el encuadre sin cambios no se envia`() {
         // Clave del bug: aunque pase mucho tiempo, si nada cambió no se envía.
         assertFalse(

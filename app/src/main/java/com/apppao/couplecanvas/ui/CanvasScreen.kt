@@ -1,9 +1,6 @@
 package com.apppao.couplecanvas.ui
 
-import android.Manifest
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -79,6 +76,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -105,13 +103,13 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import com.apppao.couplecanvas.PaoViewModel
 import com.apppao.couplecanvas.data.PhotoLoader
 import com.apppao.couplecanvas.data.RenderedContent
 import com.apppao.couplecanvas.data.drawEmojiGlyph
 import com.apppao.couplecanvas.model.BrushType
 import com.apppao.couplecanvas.model.Cap
+import com.apppao.couplecanvas.model.DRAWABLE_MARGIN_PAGES
 import com.apppao.couplecanvas.model.DrawPoint
 import com.apppao.couplecanvas.model.Join
 import com.apppao.couplecanvas.model.ShapeType
@@ -329,6 +327,50 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
         )
     }
 
+    // Mantiene la vista dentro del área que el render garantiza. Si se puede
+    // alejar más de esa área, el trazo acabaría fuera del bitmap y se perdería.
+    val clampView: (CanvasTransform) -> CanvasTransform = { transform ->
+        val boardWidth = canvasSize.width.toFloat()
+        val boardHeight = canvasSize.height.toFloat()
+        val pageWidth = if (vm.drawing.canvasWidth > 0) {
+            vm.drawing.canvasWidth.toFloat()
+        } else {
+            boardWidth
+        }
+        val pageHeight = if (vm.drawing.canvasHeight > 0) {
+            vm.drawing.canvasHeight.toFloat()
+        } else {
+            boardHeight
+        }
+        if (pageWidth > 0f && pageHeight > 0f && boardWidth > 0f && boardHeight > 0f) {
+            val pageFit = min(boardWidth / pageWidth, boardHeight / pageHeight)
+            val pageOffset = Offset(
+                (boardWidth - pageWidth * pageFit) / 2f,
+                (boardHeight - pageHeight * pageFit) / 2f
+            )
+            val safe = Rect(
+                -DRAWABLE_MARGIN_PAGES * pageWidth,
+                -DRAWABLE_MARGIN_PAGES * pageHeight,
+                (1f + DRAWABLE_MARGIN_PAGES) * pageWidth,
+                (1f + DRAWABLE_MARGIN_PAGES) * pageHeight
+            )
+            CanvasTransform(
+                offset = clampViewToSafeArea(
+                    viewOffset = transform.offset,
+                    viewScale = transform.scale,
+                    fitOffset = pageOffset,
+                    fitScale = pageFit,
+                    boardWidth = boardWidth,
+                    boardHeight = boardHeight,
+                    safe = safe
+                ),
+                scale = transform.scale
+            )
+        } else {
+            transform
+        }
+    }
+
     LaunchedEffect(drawing) {
         val rendered = withContext(Dispatchers.Default) {
             vm.renderContent(drawing)
@@ -350,6 +392,7 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
             }
             viewOffset = Offset(viewOffset.x * sx, viewOffset.y * sy)
         }
+        viewOffset = clampView(CanvasTransform(viewOffset, viewScale)).offset
         lastCanvasSize = canvasSize
     }
 
@@ -434,32 +477,19 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
         ).show()
     }
 
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            vm.saveToGallery(saveResult)
-        } else {
-            Toast.makeText(
-                context,
-                "Permiso de almacenamiento necesario",
-                Toast.LENGTH_SHORT
-            ).show()
-        }
+    val timeLapseResult: (Boolean) -> Unit = { ok ->
+        Toast.makeText(
+            context,
+            if (ok) "Time-lapse guardado en Películas/SunnyDay"
+            else "No se pudo crear el vídeo",
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
-    val saveToGallery: () -> Unit = {
-        val needsPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.WRITE_EXTERNAL_STORAGE
-            ) != PackageManager.PERMISSION_GRANTED
+    val runWithStoragePermission = rememberStoragePermissionRunner()
 
-        if (needsPermission) {
-            permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-        } else {
-            vm.saveToGallery(saveResult)
-        }
+    val saveToGallery: () -> Unit = {
+        runWithStoragePermission { vm.saveToGallery(saveResult) }
     }
 
     val photoPicker = rememberLauncherForActivityResult(
@@ -750,11 +780,13 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                                 vp.right * sourceWidth,
                                 vp.bottom * sourceHeight
                             )
-                            val focus = focusOnSourceRect(
-                                sourceRect = sourceRect,
-                                fitOffset = Offset(fitOffsetX, fitOffsetY),
-                                fitScale = fitScale,
-                                boardSize = canvasSize
+                            val focus = clampView(
+                                focusOnSourceRect(
+                                    sourceRect = sourceRect,
+                                    fitOffset = Offset(fitOffsetX, fitOffsetY),
+                                    fitScale = fitScale,
+                                    boardSize = canvasSize
+                                )
                             )
                             viewOffset = focus.offset
                             viewScale = focus.scale
@@ -786,19 +818,23 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp),
+                .background(CanvasDesk)
+                .padding(horizontal = 10.dp, vertical = 12.dp),
             contentAlignment = Alignment.TopCenter
         ) {
-            val boardRatio = 3f / 4f
-            val boardWidth = minOf(maxWidth, maxHeight * boardRatio)
-            val boardHeight = boardWidth / boardRatio
+            val boardAspect = 3f / 4f
+            val boardWidth = boardWidthIn(maxWidth.value, maxHeight.value, boardAspect).dp
+            val boardHeight = boardWidth / boardAspect
+            val pageShape = RoundedCornerShape(20.dp)
 
             Box(
                 modifier = Modifier
                     .width(boardWidth)
                     .height(boardHeight)
-                    .clip(RoundedCornerShape(20.dp))
+                    .shadow(6.dp, pageShape)
+                    .clip(pageShape)
                     .background(backgroundColor)
+                    .border(1.dp, CanvasPageBorder, pageShape)
                     .onSizeChanged { canvasSize = it }
                     .pointerInput(isPlacingPhoto, tool, pendingShape != null, color, brushWidth, opacity) {
                         if (isPlacingPhoto) {
@@ -846,7 +882,11 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                                         val delta = change.position - change.previousPosition
                                         when (mode) {
                                             PhotoGesture.Move -> photoOffset += delta
-                                            PhotoGesture.PanCanvas -> viewOffset += delta
+                                            PhotoGesture.PanCanvas -> {
+                                                viewOffset = clampView(
+                                                    CanvasTransform(viewOffset + delta, viewScale)
+                                                ).offset
+                                            }
                                             PhotoGesture.None -> Unit
                                         }
                                         lastCount = 1
@@ -907,8 +947,9 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                                             val t = applyPanZoom(
                                                 viewOffset, viewScale, centroid, pan, zoom
                                             )
-                                            viewOffset = t.offset
-                                            viewScale = t.scale
+                                            val clamped = clampView(t)
+                                            viewOffset = clamped.offset
+                                            viewScale = clamped.scale
                                         }
                                         lastCentroid = centroid
                                         lastSpan = span
@@ -943,7 +984,9 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                                                 )
                                             }
                                             PendingGesture.PanCanvas -> {
-                                                viewOffset += delta
+                                                viewOffset = clampView(
+                                                    CanvasTransform(viewOffset + delta, viewScale)
+                                                ).offset
                                             }
                                             PendingGesture.None -> Unit
                                         }
@@ -968,8 +1011,9 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                                         val t = applyPanZoom(
                                             viewOffset, viewScale, centroid, pan, zoom
                                         )
-                                        viewOffset = t.offset
-                                        viewScale = t.scale
+                                        val clamped = clampView(t)
+                                        viewOffset = clamped.offset
+                                        viewScale = clamped.scale
                                     }
                                     lastCentroid = centroid
                                     lastSpan = span
@@ -998,8 +1042,9 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                                             val t = applyPanZoom(
                                                 viewOffset, viewScale, centroid, pan, zoom
                                             )
-                                            viewOffset = t.offset
-                                            viewScale = t.scale
+                                            val clamped = clampView(t)
+                                            viewOffset = clamped.offset
+                                            viewScale = clamped.scale
                                         }
                                         lastCentroid = centroid
                                         lastSpan = span
@@ -1049,8 +1094,9 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                                             val t = applyPanZoom(
                                                 viewOffset, viewScale, centroid, pan, zoom
                                             )
-                                            viewOffset = t.offset
-                                            viewScale = t.scale
+                                            val clamped = clampView(t)
+                                            viewOffset = clamped.offset
+                                            viewScale = clamped.scale
                                         }
                                         lastCentroid = centroid
                                         lastSpan = span
@@ -1282,69 +1328,73 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                     }
 
                     if (currentPoints.isNotEmpty()) {
-                    val isEraser = tool == DrawTool.Eraser
-                    val isShape = tool == DrawTool.Shape
-                    val baseColor = if (isEraser) backgroundColor else color
-                    val widthPx =
-                        (if (isEraser) brushWidth * 3f else brushWidth) *
-                            density * fitScale * viewScale
-                    val activeBrush = if (isEraser || isShape) BrushType.Pen else brushType
+                        val isEraser = tool == DrawTool.Eraser
+                        val isShape = tool == DrawTool.Shape
+                        val baseColor = if (isEraser) backgroundColor else color
+                        val widthPx =
+                            (if (isEraser) brushWidth * 3f else brushWidth) *
+                                density * fitScale * viewScale
+                        val activeBrush =
+                            if (isEraser || isShape) BrushType.Pen else brushType
 
-                    val targetPath: Path? = if (isShape) {
-                        if (currentPoints.size >= 2) {
-                            shapeComposePath(
-                                shapeType,
-                                currentPoints[0],
-                                currentPoints[1],
-                                segments
-                            )
-                        } else {
-                            null
-                        }
-                    } else {
-                        Path().apply {
-                            moveTo(currentPoints[0].x, currentPoints[0].y)
-                            for (index in 1 until currentPoints.size) {
-                                lineTo(currentPoints[index].x, currentPoints[index].y)
-                            }
-                        }
-                    }
-
-                    if (targetPath != null) {
-                        if (isShape && shapeType.closed && filled) {
-                            drawPath(targetPath, color = baseColor.copy(alpha = opacity))
-                        } else {
-                            val cap = activeBrush.spec.cap.toComposeCap()
-                            val join = activeBrush.spec.join.toComposeJoin()
-                            for (pass in activeBrush.spec.passes) {
-                                val strokeColor = if (isEraser) {
-                                    baseColor
-                                } else {
-                                    baseColor.copy(alpha = opacity * pass.alphaScale)
-                                }
-                                val passWidth = widthPx * pass.widthScale
-                                val dashEffect = if (pass.dashOn > 0f) {
-                                    PathEffect.dashPathEffect(
-                                        floatArrayOf(widthPx * pass.dashOn, widthPx * pass.dashOff),
-                                        0f
-                                    )
-                                } else {
-                                    null
-                                }
-                                drawPath(
-                                    path = targetPath,
-                                    color = strokeColor,
-                                    style = StrokeStyle(
-                                        width = passWidth,
-                                        cap = cap,
-                                        join = join,
-                                        pathEffect = dashEffect
-                                    )
+                        val targetPath: Path? = if (isShape) {
+                            if (currentPoints.size >= 2) {
+                                shapeComposePath(
+                                    shapeType,
+                                    currentPoints[0],
+                                    currentPoints[1],
+                                    segments
                                 )
+                            } else {
+                                null
+                            }
+                        } else {
+                            Path().apply {
+                                moveTo(currentPoints[0].x, currentPoints[0].y)
+                                for (index in 1 until currentPoints.size) {
+                                    lineTo(currentPoints[index].x, currentPoints[index].y)
+                                }
+                            }
+                        }
+
+                        if (targetPath != null) {
+                            if (isShape && shapeType.closed && filled) {
+                                drawPath(targetPath, color = baseColor.copy(alpha = opacity))
+                            } else {
+                                val cap = activeBrush.spec.cap.toComposeCap()
+                                val join = activeBrush.spec.join.toComposeJoin()
+                                for (pass in activeBrush.spec.passes) {
+                                    val strokeColor = if (isEraser) {
+                                        baseColor
+                                    } else {
+                                        baseColor.copy(alpha = opacity * pass.alphaScale)
+                                    }
+                                    val passWidth = widthPx * pass.widthScale
+                                    val dashEffect = if (pass.dashOn > 0f) {
+                                        PathEffect.dashPathEffect(
+                                            floatArrayOf(
+                                                widthPx * pass.dashOn,
+                                                widthPx * pass.dashOff
+                                            ),
+                                            0f
+                                        )
+                                    } else {
+                                        null
+                                    }
+                                    drawPath(
+                                        path = targetPath,
+                                        color = strokeColor,
+                                        style = StrokeStyle(
+                                            width = passWidth,
+                                            cap = cap,
+                                            join = join,
+                                            pathEffect = dashEffect
+                                        )
+                                    )
+                                }
                             }
                         }
                     }
-                }
                 }
                 peerViewportScreen?.let { rect ->
                     drawRect(
@@ -1734,8 +1784,16 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                 showMore = false
                 saveToGallery()
             },
+            onTimeLapse = {
+                showMore = false
+                runWithStoragePermission { vm.exportTimeLapse(vm.drawing, timeLapseResult) }
+            },
             onBackgroundColor = { vm.setBackgroundColor(it) }
         )
+    }
+
+    vm.timeLapseProgress?.let { progress ->
+        TimeLapseProgressDialog(progress)
     }
 }
 

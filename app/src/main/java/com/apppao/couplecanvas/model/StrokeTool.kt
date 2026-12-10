@@ -50,6 +50,38 @@ val Stroke.isContent: Boolean
 fun Stroke.isTool(tool: StrokeTool): Boolean = this.tool == tool.key
 
 /**
+ * Margen (en páginas) alrededor de la página que sigue siendo dibujable y
+ * renderizable. El render recorta el contenido a 2 páginas por la izquierda y
+ * 3 por la derecha, así que 1,5 deja medio página de holgura para el grosor
+ * del pincel.
+ */
+const val DRAWABLE_MARGIN_PAGES = 1.5f
+
+/**
+ * Acota el trazo al área dibujable (la página más [DRAWABLE_MARGIN_PAGES]).
+ *
+ * No descarta puntos: los pega al borde. Antes, los trazos que caían lejos de
+ * la página quedaban fuera del bitmap rasterizado y desaparecían al soltar el
+ * dedo, lo que parecía que el trazo «se borraba».
+ */
+fun Stroke.clampedToDrawableArea(pageWidth: Int, pageHeight: Int): Stroke {
+    if (pageWidth <= 0 || pageHeight <= 0 || points.isEmpty()) return this
+
+    val minX = -DRAWABLE_MARGIN_PAGES * pageWidth
+    val maxX = (1f + DRAWABLE_MARGIN_PAGES) * pageWidth
+    val minY = -DRAWABLE_MARGIN_PAGES * pageHeight
+    val maxY = (1f + DRAWABLE_MARGIN_PAGES) * pageHeight
+    return copy(
+        points = points.map { point ->
+            DrawPoint(
+                x = point.x.coerceIn(minX, maxX),
+                y = point.y.coerceIn(minY, maxY)
+            )
+        }
+    )
+}
+
+/**
  * Copia apta para sincronizar. Si la imagen ya está en Storage (`imageUrl`),
  * se omite el `imageBase64` para no enviar megabytes por el canal Realtime ni
  * por las RPC. Si aún no hay URL (subida pendiente o fallida), se conserva el

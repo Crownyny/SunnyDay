@@ -2,7 +2,7 @@
 
 App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo en tiempo real con tu pareja.
 
-## Estado actual (v0.15.0)
+## Estado actual (v0.16.0)
 
 - **Nombre SunnyDay** e **icono del sol** (Icon.png adaptativo).
 - **Título del inicio**: frases de la pareja que rotan, o una **cita única** con estilo editorial. La elección es **por persona** (lo que tú eliges lo ve la otra persona) y se gestiona en «Mensajes».
@@ -30,6 +30,7 @@ App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo
 - **Grosor ajustable** con deslizador (2–40 dp).
 - **Deshacer y rehacer**.
 - **Guardar el dibujo actual en la galería** (Pictures/SunnyDay).
+- **Exportar time-lapse:** convierte el dibujo (actual o de un día del historial) en un vídeo MP4 que reproduce los trazos en orden cronológico y lo guarda en Películas/SunnyDay.
 - Guardado local automático del dibujo (JSON + PNG).
 - **Reinicio diario atómico:** `pao_start_day` limpia la sala solo una vez por día; si el otro teléfono ya inició el día, no borra lo que se acaba de escribir. Los trazos dibujados después de medianoche se conservan.
 - **Sincronización en tiempo real** por salas (Supabase Realtime Broadcast). Los trazos se guardan en una cola ordenada y, si falla la red, se reintentan: no se descartan al reconectar. El cambio de día conserva lo dibujado después de medianoche.
@@ -43,7 +44,7 @@ App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo
 
 Las versiones siguen **SemVer adaptado** (`MAJOR.MINOR.PATCH`) y cada release se etiqueta en git como `vX.Y.Z`. Las reglas completas (cuándo subir MINOR/PATCH, uso de `versionCode`, convención de commits, naming del APK y compatibilidad de datos/sincronización) están en [`VERSIONAMIENTO.md`](VERSIONAMIENTO.md); el historial por versión está en [`CHANGELOG.md`](CHANGELOG.md).
 
-Versión actual: **0.15.0** (versionCode 31).
+Versión actual: **0.16.0** (versionCode 32).
 
 ## Configuración de Supabase (una sola vez)
 
@@ -126,6 +127,10 @@ O copia el APK al teléfono, ábrelo y permite «instalar apps desconocidas».
 ## Guardar en la galería
 
 Dentro del lienzo, despliega «Herramientas» y pulsa **«Guardar en galería»**. La imagen se guarda en `Pictures/SunnyDay` como PNG.
+
+## Exportar time-lapse
+
+Convierte un dibujo en vídeo: en el lienzo, «Herramientas» → **«Exportar time-lapse»**; o en el historial, abre un día y pulsa **«Exportar time-lapse»**. Reproduce los trazos en orden cronológico y guarda el MP4 en `Movies/SunnyDay`.
 
 ## Estructura
 

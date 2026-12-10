@@ -2,8 +2,9 @@ package com.apppao.couplecanvas.sync
 
 import com.apppao.couplecanvas.model.Stroke
 import com.apppao.couplecanvas.model.isDayMarker
-import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
+import kotlin.math.abs
 
 /**
  * Lógica **pura** de convergencia del lienzo: sin Android, sin corrutinas y sin
@@ -35,10 +36,58 @@ object MergeEngine {
 
     private fun unchanged(strokes: List<Stroke>) = MergeResult(strokes = strokes)
 
-    /** Instante de inicio del día local en ms, derivado de [now] (determinista en tests). */
-    fun startOfTodayMs(now: Long, zone: ZoneId = ZoneId.systemDefault()): Long =
-        Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-            .atStartOfDay(zone).toInstant().toEpochMilli()
+    /**
+     * Instante de inicio del día local `dayKey` en milisegundos.
+     *
+     * Devuelve 0 si el formato es inválido, de modo que el merge conserva el
+     * contenido (mejor conservar de más que perder trazos por un día corrupto).
+     */
+    fun startOfDayMs(dayKey: String, zone: ZoneId = ZoneId.systemDefault()): Long =
+        runCatching {
+            LocalDate.parse(dayKey).atStartOfDay(zone).toInstant().toEpochMilli()
+        }.getOrDefault(0L)
+
+    /**
+     * Instante de corte para el día [dayKey].
+     *
+     * Prefiere el `createdAt` del marcador, que es el inicio de ese día en la
+     * zona del EMISOR y, por tanto, un instante idéntico para los dos
+     * teléfonos aunque estén en zonas distintas. Si no es plausible (a más de
+     * 26 h del inicio calculado en la zona local, p. ej. un reloj muy mal o un
+     * marcador corrupto), cae al cálculo local para no archivar de más.
+     */
+    private fun dayCutoffMs(marker: Stroke, dayKey: String, zone: ZoneId): Long {
+        val localStart = startOfDayMs(dayKey, zone)
+        val created = marker.createdAt
+        val windowMs = 26L * 60L * 60L * 1000L
+        return if (created > 0L && abs(created - localStart) <= windowMs) {
+            created
+        } else {
+            localStart
+        }
+    }
+
+    /**
+     * Día con el que archivar el snapshot reemplazado por un marcador más
+     * reciente.
+     *
+     * Usa el `dayKey` del marcador reemplazado si es una fecha válida; si está
+     * corrupto, cae al día entrante válido. No se compara con la fecha del
+     * receptor: con relojes desfasados este teléfono puede seguir en el día
+     * anterior, y comparar con «hoy» bloquearía el archivado.
+     */
+    fun archiveDayFor(oldStrokes: List<Stroke>, fallbackDay: String?): String? {
+        val superseded = oldStrokes.lastOrNull { it.isDayMarker }?.dayKey
+        return if (superseded != null && isIsoDay(superseded)) {
+            superseded
+        } else {
+            fallbackDay?.takeIf(::isIsoDay)
+        }
+    }
+
+    /** `true` si [value] es una fecha ISO `yyyy-MM-dd` válida. */
+    private fun isIsoDay(value: String): Boolean =
+        runCatching { LocalDate.parse(value) }.isSuccess
 
     /** Aplica un `undo` remoto: elimina el trazo por id, si existe. */
     fun mergeRemoteUndo(local: List<Stroke>, strokeId: String): MergeResult {
@@ -71,24 +120,34 @@ object MergeEngine {
     /**
      * Aplica un trazo remoto. Gestiona el caso especial del marcador de día:
      * si llega un marcador de un día más reciente, archiva lo anterior y
-     * conserva solo lo dibujado desde el inicio del día local.
+     * conserva solo lo dibujado desde el inicio de ese día (el que anuncia el
+     * marcador, no el reloj del receptor).
      */
     fun mergeRemoteStroke(
         local: List<Stroke>,
         stroke: Stroke,
-        startOfTodayMs: Long,
-        deletedIds: Set<String> = emptySet()
+        deletedIds: Set<String> = emptySet(),
+        zone: ZoneId = ZoneId.systemDefault()
     ): MergeResult {
         // Un trazo borrado/deshecho localmente no debe resucitar por un reenvío.
         if (stroke.id in deletedIds) return unchanged(local)
         if (local.any { it.id == stroke.id }) return unchanged(local)
 
         if (stroke.isDayMarker) {
-            val currentDay = local.lastOrNull { it.isDayMarker }?.dayKey
             val newDay = stroke.dayKey
-            if (newDay != null && (currentDay == null || newDay > currentDay)) {
-                val keep = local.filter { !it.isDayMarker && it.createdAt >= startOfTodayMs }
-                val oldStrokes = local.filter { it.isDayMarker || it.createdAt < startOfTodayMs }
+            // Un marcador sin fecha ISO válida no debe disparar un rollover: la
+            // comparación lexicográfica haría ganar a "???" y reenviar todo.
+            if (newDay == null || !isIsoDay(newDay)) return unchanged(local)
+            val currentDay = local.lastOrNull { it.isDayMarker }?.dayKey
+                ?.takeIf(::isIsoDay)
+            if (currentDay == null || newDay > currentDay) {
+                // El corte es el inicio del día que anuncia el marcador, no el
+                // reloj del receptor. Si el otro teléfono ya cambió de día y este
+                // aún no, se archiva igualmente lo del día anterior (antes se
+                // mezclaba con el nuevo porque el corte salía del reloj local).
+                val cutoff = dayCutoffMs(stroke, newDay, zone)
+                val keep = local.filter { !it.isDayMarker && it.createdAt >= cutoff }
+                val oldStrokes = local.filter { it.isDayMarker || it.createdAt < cutoff }
                 return MergeResult(
                     strokes = listOf(stroke) + keep,
                     toSend = keep,
@@ -97,10 +156,12 @@ object MergeEngine {
                     pendingIds = keep.mapTo(HashSet()) { it.id }
                 )
             }
-            if (newDay != null && currentDay != null && newDay < currentDay) {
+            if (newDay < currentDay) {
                 return unchanged(local)
             }
-            // Marcador del mismo día: cae al caso general y se añade.
+            // Mismo día (o marcador local corrupto ya reemplazado arriba): no
+            // hay rollover. El id del marcador es determinista
+            // (`day-{room}-{day}`), así que el guard de id duplicado lo ignora.
         }
 
         return MergeResult(strokes = (local + stroke).sortedWith(StrokeDrawOrder))
@@ -119,7 +180,6 @@ object MergeEngine {
         pendingIds: Set<String>,
         pendingDayResetMarkerId: String?,
         initialized: Boolean,
-        now: Long,
         deletedIds: Set<String> = emptySet()
     ): MergeResult {
         // Nunca se re-añade un trazo que este dispositivo borró/deshizo/limpió,

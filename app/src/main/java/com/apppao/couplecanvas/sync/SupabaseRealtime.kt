@@ -204,7 +204,7 @@ class SupabaseRealtime(
                             ?.get("status")
                             ?.jsonPrimitive
                             ?.content
-                        if (status == "ok") {
+                        if (RealtimePolicy.shouldNotifyConnected(connected, status)) {
                             connected = true
                             reconnectAttempt = 0
                             lastMessageAt = System.currentTimeMillis()

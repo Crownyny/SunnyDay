@@ -56,7 +56,6 @@ class SyncScenarioTest {
             pendingIds = emptySet(),
             pendingDayResetMarkerId = null,
             initialized = true,
-            now = 0L,
             deletedIds = deleted
         ).strokes
 
@@ -95,7 +94,7 @@ class SyncScenarioTest {
         val local = listOf(a)
 
         val merged = MergeEngine.mergeHistory(
-            local, staleSnapshot, emptySet(), null, true, 0L, deletedIds = deleted
+            local, staleSnapshot, emptySet(), null, true, deletedIds = deleted
         ).strokes
 
         assertFalse(merged.any { it.id == "b" })

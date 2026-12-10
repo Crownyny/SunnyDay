@@ -3,6 +3,7 @@ package com.apppao.couplecanvas
 import com.apppao.couplecanvas.sync.PrefsStore
 import com.apppao.couplecanvas.sync.SyncBookkeeping
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -69,6 +70,113 @@ class SyncBookkeepingTest {
         assertEquals(setOf("y"), t.deletedIds)
         t.clearDeleted()
         assertTrue(t.deletedIds.isEmpty())
+    }
+
+    @Test
+    fun `unmarkDeleted por lote solo quita las lapidas indicadas`() {
+        val store = FakeStore()
+        val s = SyncBookkeeping(store)
+        s.load("R")
+        s.markDeleted(listOf("ayer1", "ayer2", "hoy"))
+
+        // Al archivar el día se descartan solo las lápidas de ese día; las de
+        // hoy deben seguir para que un reenvío no resucite lo deshecho.
+        s.unmarkDeleted(listOf("ayer1", "ayer2"))
+        assertEquals(setOf("hoy"), s.deletedIds)
+
+        val t = SyncBookkeeping(store)
+        t.load("R")
+        assertEquals(setOf("hoy"), t.deletedIds)
+    }
+
+    @Test
+    fun `la generacion impide que un callback viejo limpie un redo`() {
+        val store = FakeStore()
+        val s = SyncBookkeeping(store)
+        s.load("R")
+
+        val primero = s.markPending("a")   // envío original
+        s.clearPending("a")                // undo
+        val segundo = s.markPending("a")   // redo
+
+        // El callback del envío original llega tarde: no debe limpiar el redo.
+        assertFalse(s.clearPendingIfCurrent("a", primero))
+        assertTrue(s.isPending("a"))
+
+        // El callback del redo sí limpia.
+        assertTrue(s.clearPendingIfCurrent("a", segundo))
+        assertFalse(s.isPending("a"))
+    }
+
+    @Test
+    fun `un pendiente sin generacion se limpia con el token por defecto`() {
+        val store = FakeStore()
+        val s = SyncBookkeeping(store)
+        s.load("R")
+        // Añadido por el merge (replacePending), sin pasar por markPending.
+        s.replacePending(setOf("a"))
+
+        assertTrue(s.clearPendingIfCurrent("a", 0L))
+        assertFalse(s.isPending("a"))
+    }
+
+    @Test
+    fun `rotar lapidas conserva ayer y descarta anteayer`() {
+        val store = FakeStore()
+        val s = SyncBookkeeping(store)
+        s.load("R")
+
+        s.markDeleted(listOf("d1"))
+        s.rotateDeletedIfNeeded("2001-01-02")
+        assertEquals(setOf("d1"), s.deletedIds)
+
+        s.markDeleted(listOf("d2"))
+        s.rotateDeletedIfNeeded("2001-01-03")
+        // d1 (anteayer) se descarta; d2 pasa a «ayer».
+        assertEquals(setOf("d2"), s.deletedIds)
+    }
+
+    @Test
+    fun `rotar dos veces el mismo dia no descarta nada`() {
+        val store = FakeStore()
+        val s = SyncBookkeeping(store)
+        s.load("R")
+
+        s.markDeleted(listOf("d1"))
+        s.rotateDeletedIfNeeded("2001-01-02")
+        s.rotateDeletedIfNeeded("2001-01-02")
+
+        assertEquals(setOf("d1"), s.deletedIds)
+    }
+
+    @Test
+    fun `la rotacion es global y no se repite al cambiar de sala`() {
+        val store = FakeStore()
+        val a = SyncBookkeeping(store)
+        a.load("A")
+        a.markDeleted(listOf("d1"))
+        a.rotateDeletedIfNeeded("2001-01-02")
+
+        // Cambiar de sala el mismo día no debe rotar otra vez (descartaría «ayer»).
+        val b = SyncBookkeeping(store)
+        b.load("B")
+        b.rotateDeletedIfNeeded("2001-01-02")
+
+        assertEquals(setOf("d1"), b.deletedIds)
+    }
+
+    @Test
+    fun `un reloj hacia atras no rota las lapidas`() {
+        val store = FakeStore()
+        val s = SyncBookkeeping(store)
+        s.load("R")
+        s.markDeleted(listOf("d1"))
+        s.rotateDeletedIfNeeded("2001-01-05")
+
+        // El reloj vuelve al día anterior: no debe descartar lo de «ayer».
+        s.rotateDeletedIfNeeded("2001-01-04")
+
+        assertEquals(setOf("d1"), s.deletedIds)
     }
 
     @Test

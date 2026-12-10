@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -39,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +61,7 @@ import com.apppao.couplecanvas.data.GallerySaver
 import com.apppao.couplecanvas.data.HistoryEntry
 import com.apppao.couplecanvas.data.HistoryRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -67,13 +70,18 @@ import java.util.Locale
 @Composable
 fun HistoryScreen(vm: PaoViewModel, onBack: () -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val runWithStoragePermission = rememberStoragePermissionRunner()
     var entries by remember { mutableStateOf<List<HistoryEntry>>(emptyList()) }
     var selected by remember { mutableStateOf<HistoryEntry?>(null) }
     var loading by remember { mutableStateOf(true) }
 
     LaunchedEffect(Unit) {
         entries = withContext(Dispatchers.IO) {
-            HistoryRepository(context, DrawingRepository(context)).list()
+            val repository = HistoryRepository(context, DrawingRepository(context))
+            // Repara una vez los PNG antiguos recortados (se regeneran del JSON).
+            repository.repairRendersOnce(version = 2)
+            repository.list()
         }
         vm.refreshHistory()
         entries = withContext(Dispatchers.IO) {
@@ -141,7 +149,38 @@ fun HistoryScreen(vm: PaoViewModel, onBack: () -> Unit) {
     }
 
     selected?.let { entry ->
-        HistoryViewer(entry = entry, onDismiss = { selected = null })
+        HistoryViewer(
+            entry = entry,
+            onDismiss = { selected = null },
+            onTimeLapse = {
+                scope.launch {
+                    val repository = HistoryRepository(context, DrawingRepository(context))
+                    val drawing = withContext(Dispatchers.IO) { repository.drawing(entry.day) }
+                    if (drawing == null) {
+                        Toast.makeText(
+                            context,
+                            "Este día no tiene trazos para animar",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else {
+                        runWithStoragePermission {
+                            vm.exportTimeLapse(drawing) { ok ->
+                                Toast.makeText(
+                                    context,
+                                    if (ok) "Time-lapse guardado en Películas/SunnyDay"
+                                    else "No se pudo crear el vídeo",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    vm.timeLapseProgress?.let { progress ->
+        TimeLapseProgressDialog(progress)
     }
 }
 
@@ -196,7 +235,11 @@ private fun HistoryCard(entry: HistoryEntry, onClick: () -> Unit) {
 }
 
 @Composable
-private fun HistoryViewer(entry: HistoryEntry, onDismiss: () -> Unit) {
+private fun HistoryViewer(
+    entry: HistoryEntry,
+    onDismiss: () -> Unit,
+    onTimeLapse: () -> Unit
+) {
     val context = LocalContext.current
     var image by remember(entry.day) { mutableStateOf<ImageBitmap?>(null) }
 
@@ -277,6 +320,17 @@ private fun HistoryViewer(entry: HistoryEntry, onDismiss: () -> Unit) {
                     Spacer(Modifier.width(6.dp))
                     Text("Guardar")
                 }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            OutlinedButton(
+                onClick = onTimeLapse,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.Movie, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Exportar time-lapse")
             }
         }
     }

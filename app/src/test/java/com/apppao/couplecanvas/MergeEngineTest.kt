@@ -3,8 +3,10 @@ package com.apppao.couplecanvas
 import com.apppao.couplecanvas.model.Stroke
 import com.apppao.couplecanvas.sync.MergeEngine
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.ZoneId
 
 /**
  * Tests de la lógica pura de convergencia (`MergeEngine`), extraída de
@@ -71,27 +73,28 @@ class MergeEngineTest {
     @Test
     fun `mergeRemoteStroke ignora un id ya presente`() {
         val local = listOf(stroke("a", 1L))
-        val result = MergeEngine.mergeRemoteStroke(local, stroke("a", 99L), 0L)
+        val result = MergeEngine.mergeRemoteStroke(local, stroke("a", 99L))
         assertEquals(ids(local), ids(result.strokes))
     }
 
     @Test
     fun `mergeRemoteStroke ordena por createdAt`() {
         val local = listOf(stroke("a", 10L))
-        val result = MergeEngine.mergeRemoteStroke(local, stroke("b", 5L), 0L)
+        val result = MergeEngine.mergeRemoteStroke(local, stroke("b", 5L))
         assertEquals(listOf("b", "a"), ids(result.strokes))
     }
 
     @Test
     fun `mergeRemoteStroke con marcador de dia nuevo archiva y conserva lo reciente`() {
-        val todayStart = 1_000_000L
-        val oldMarker = stroke("m-old", todayStart - 1, tool = "day_marker", dayKey = "2026-12-04")
-        val old = stroke("old", todayStart - 1)
-        val recent = stroke("recent", todayStart + 100)
+        val zone = ZoneId.systemDefault()
+        val newStart = MergeEngine.startOfDayMs("2001-01-02", zone)
+        val oldMarker = stroke("m-old", newStart - 1, tool = "day_marker", dayKey = "2001-01-01")
+        val old = stroke("old", newStart - 1)
+        val recent = stroke("recent", newStart + 100)
         val local = listOf(oldMarker, old, recent)
-        val newMarker = stroke("m-new", todayStart, tool = "day_marker", dayKey = "2026-12-05")
+        val newMarker = stroke("m-new", newStart, tool = "day_marker", dayKey = "2001-01-02")
 
-        val result = MergeEngine.mergeRemoteStroke(local, newMarker, todayStart)
+        val result = MergeEngine.mergeRemoteStroke(local, newMarker, zone = zone)
 
         assertEquals(listOf("m-new", "recent"), ids(result.strokes))
         assertEquals(listOf("recent"), ids(result.toSend))
@@ -102,14 +105,116 @@ class MergeEngineTest {
     }
 
     @Test
-    fun `mergeRemoteStroke con marcador de dia anterior se ignora`() {
-        val todayStart = 1_000_000L
-        val current = stroke("m", todayStart, tool = "day_marker", dayKey = "2026-12-05")
-        val older = stroke("m-old", todayStart, tool = "day_marker", dayKey = "2026-12-04")
+    fun `mergeRemoteStroke ignora un marcador de dia anterior`() {
+        val current = stroke("m", 1_000_000L, tool = "day_marker", dayKey = "2001-01-02")
+        val older = stroke("m-old", 1_000_000L, tool = "day_marker", dayKey = "2001-01-01")
 
-        val result = MergeEngine.mergeRemoteStroke(listOf(current), older, todayStart)
+        val result = MergeEngine.mergeRemoteStroke(listOf(current), older)
 
         assertEquals(listOf("m"), ids(result.strokes))
+    }
+
+    @Test
+    fun `el corte del dia sale del dayKey del marcador y no del reloj del receptor`() {
+        // Regresión: el receptor aún cree que es el día anterior (reloj atrasado)
+        // y antes el corte se calculaba con SU reloj, así que los trazos del día
+        // anterior se "conservaban" y se mezclaban con el nuevo día. Ahora el
+        // corte es el inicio del día que anuncia el marcador.
+        val zone = ZoneId.systemDefault()
+        val newStart = MergeEngine.startOfDayMs("2001-01-02", zone)
+        val oldMarker = stroke("m-old", newStart - 1, tool = "day_marker", dayKey = "2001-01-01")
+        val old = stroke("old", newStart - 1)
+        val recent = stroke("recent", newStart + 1)
+        val local = listOf(oldMarker, old, recent)
+        // createdAt 0 no es plausible: se usa el inicio local del día del dayKey.
+        val newMarker = stroke("m-new", 0L, tool = "day_marker", dayKey = "2001-01-02")
+
+        val result = MergeEngine.mergeRemoteStroke(local, newMarker, zone = zone)
+
+        assertEquals(listOf("m-new", "recent"), ids(result.strokes))
+        assertEquals(listOf("old"), result.toUndo)
+        assertEquals(listOf("m-old", "old"), ids(result.archiveStrokes.orEmpty()))
+    }
+
+    @Test
+    fun `el corte usa el instante del marcador para no depender de la zona`() {
+        // Teléfonos en zonas distintas: el inicio del día del emisor es 10 h
+        // después del local. El corte debe ser el instante del emisor (idéntico
+        // en ambos teléfonos), no el inicio local del receptor.
+        val zone = ZoneId.systemDefault()
+        val localStart = MergeEngine.startOfDayMs("2001-01-02", zone)
+        val senderStart = localStart + 10L * 60L * 60L * 1000L
+
+        val oldMarker = stroke("m-old", senderStart - 1, tool = "day_marker", dayKey = "2001-01-01")
+        val antesDelCambio = stroke("receptor-temprano", localStart + 60L * 60L * 1000L)
+        val despuesDelCambio = stroke("receptor-tarde", senderStart + 60L * 60L * 1000L)
+        val local = listOf(oldMarker, antesDelCambio, despuesDelCambio)
+        val newMarker = stroke("m-new", senderStart, tool = "day_marker", dayKey = "2001-01-02")
+
+        val result = MergeEngine.mergeRemoteStroke(local, newMarker, zone = zone)
+
+        assertEquals(listOf("m-new", "receptor-tarde"), ids(result.strokes))
+        assertEquals(listOf("receptor-temprano"), result.toUndo)
+    }
+
+    @Test
+    fun `un createdAt absurdo del marcador cae al inicio local del dia`() {
+        val zone = ZoneId.systemDefault()
+        val start = MergeEngine.startOfDayMs("2001-01-02", zone)
+        val local = listOf(stroke("old", start - 1))
+
+        // Un reloj muy mal (años de diferencia) no debe archivar de menos o de más.
+        val marker = stroke("m-new", start + 400L * 24L * 60L * 60L * 1000L, tool = "day_marker", dayKey = "2001-01-02")
+        val result = MergeEngine.mergeRemoteStroke(local, marker, zone = zone)
+
+        assertEquals(listOf("m-new"), ids(result.strokes))
+        assertEquals(listOf("old"), result.toUndo)
+    }
+
+    @Test
+    fun `startOfDayMs con dayKey invalido devuelve 0`() {
+        assertEquals(0L, MergeEngine.startOfDayMs("no-es-fecha"))
+    }
+
+    @Test
+    fun `un marcador con dayKey invalido no dispara rollover`() {
+        // Regresión: "???" gana la comparación lexicográfica y antes reemplazaba
+        // el marcador válido, reenviaba todo y dejaba un marcador corrupto.
+        val local = listOf(stroke("a", 5L), stroke("b", 6L))
+        val marker = stroke("m", 0L, tool = "day_marker", dayKey = "???")
+        val result = MergeEngine.mergeRemoteStroke(local, marker)
+
+        assertEquals(listOf("a", "b"), ids(result.strokes))
+        assertNull(result.pendingIds)
+        assertTrue(result.toSend.isEmpty())
+        assertNull(result.archiveStrokes)
+    }
+
+    @Test
+    fun `archiveDayFor usa el dia del marcador reemplazado`() {
+        val old = listOf(
+            stroke("m-old", 1L, tool = "day_marker", dayKey = "2001-01-01"),
+            stroke("a", 2L)
+        )
+
+        assertEquals("2001-01-01", MergeEngine.archiveDayFor(old, fallbackDay = "2001-01-02"))
+    }
+
+    @Test
+    fun `archiveDayFor con marcador corrupto usa el dia entrante`() {
+        // Un marcador local corrupto no debe dar nombre al archivo del día.
+        val old = listOf(
+            stroke("m-old", 1L, tool = "day_marker", dayKey = "???"),
+            stroke("a", 2L)
+        )
+
+        assertEquals("2001-01-02", MergeEngine.archiveDayFor(old, fallbackDay = "2001-01-02"))
+    }
+
+    @Test
+    fun `archiveDayFor sin marcador ni dia valido devuelve null`() {
+        assertNull(MergeEngine.archiveDayFor(listOf(stroke("a", 1L)), fallbackDay = null))
+        assertNull(MergeEngine.archiveDayFor(listOf(stroke("a", 1L)), fallbackDay = "???"))
     }
 
     // ── mergeHistory ──────────────────────────────────────────────────────────
@@ -117,7 +222,7 @@ class MergeEngineTest {
     @Test
     fun `mergeHistory primera vez comparte todo lo local`() {
         val local = listOf(stroke("a", 1L), stroke("b", 2L))
-        val result = MergeEngine.mergeHistory(local, emptyList(), emptySet(), null, false, 100_000L)
+        val result = MergeEngine.mergeHistory(local, emptyList(), emptySet(), null, false)
 
         assertEquals(ids(local), ids(result.strokes))
         assertEquals(ids(local), ids(result.toSend))
@@ -129,7 +234,7 @@ class MergeEngineTest {
         // Con lápidas duraderas (Tier B), "vacío" en el servidor significa una
         // limpieza real, así que el cliente debe reflejarla.
         val local = listOf(stroke("a", 1L))
-        val result = MergeEngine.mergeHistory(local, emptyList(), emptySet(), null, true, 100_000L)
+        val result = MergeEngine.mergeHistory(local, emptyList(), emptySet(), null, true)
 
         assertTrue(result.strokes.isEmpty())
     }
@@ -137,7 +242,7 @@ class MergeEngineTest {
     @Test
     fun `mergeHistory sala vacia con pendientes conserva lo pendiente`() {
         val local = listOf(stroke("pending", 1L), stroke("confirmed", 2L))
-        val result = MergeEngine.mergeHistory(local, emptyList(), setOf("pending"), null, true, 100_000L)
+        val result = MergeEngine.mergeHistory(local, emptyList(), setOf("pending"), null, true)
 
         assertEquals(listOf("pending"), ids(result.strokes))
         assertEquals(listOf("pending"), ids(result.toSend))
@@ -155,7 +260,7 @@ class MergeEngineTest {
         )
         val remote = listOf(stroke("r1", now - 100), stroke("r2", now - 50))
 
-        val result = MergeEngine.mergeHistory(local, remote, setOf("pending"), null, true, now)
+        val result = MergeEngine.mergeHistory(local, remote, setOf("pending"), null, true)
 
         assertEquals(listOf("r1", "r2", "pending"), ids(result.strokes))
         assertEquals(listOf("pending"), ids(result.toSend))
@@ -166,7 +271,7 @@ class MergeEngineTest {
         // El fetch devuelve un trazo que este teléfono deshizo/limpió: se ignora.
         val remote = listOf(stroke("a", 1L), stroke("b", 2L))
         val result = MergeEngine.mergeHistory(
-            emptyList(), remote, emptySet(), null, true, 0L, deletedIds = setOf("a")
+            emptyList(), remote, emptySet(), null, true, deletedIds = setOf("a")
         )
         assertEquals(listOf("b"), ids(result.strokes))
     }
@@ -177,7 +282,7 @@ class MergeEngineTest {
         val local = listOf(stroke("x", now - 50))
         val remote = listOf(stroke("x", now - 50))
 
-        val result = MergeEngine.mergeHistory(local, remote, setOf("x"), null, true, now)
+        val result = MergeEngine.mergeHistory(local, remote, setOf("x"), null, true)
 
         // "x" ya está en remoto, así que no se duplica.
         assertEquals(listOf("x"), ids(result.strokes))
@@ -194,7 +299,7 @@ class MergeEngineTest {
             stroke("s1", createdAt = 100L, seq = 1L),
             stroke("s2", createdAt = 50L, seq = 2L)
         )
-        val result = MergeEngine.mergeHistory(emptyList(), remote, emptySet(), null, true, 0L)
+        val result = MergeEngine.mergeHistory(emptyList(), remote, emptySet(), null, true)
 
         assertEquals(listOf("s1", "s2"), ids(result.strokes))
     }
@@ -205,7 +310,7 @@ class MergeEngineTest {
         val local = listOf(stroke("pending", createdAt = 1L, seq = 0L))
         val remote = listOf(stroke("confirmed", createdAt = 999L, seq = 1L))
 
-        val result = MergeEngine.mergeHistory(local, remote, setOf("pending"), null, true, now)
+        val result = MergeEngine.mergeHistory(local, remote, setOf("pending"), null, true)
 
         // El pendiente (seq == 0) va al final, encima del confirmado.
         assertEquals(listOf("confirmed", "pending"), ids(result.strokes))
@@ -214,7 +319,7 @@ class MergeEngineTest {
     @Test
     fun `mergeRemoteStroke con seq 0 va encima de los confirmados`() {
         val local = listOf(stroke("confirmed", createdAt = 999L, seq = 1L))
-        val result = MergeEngine.mergeRemoteStroke(local, stroke("nueva", createdAt = 1L, seq = 0L), 0L)
+        val result = MergeEngine.mergeRemoteStroke(local, stroke("nueva", createdAt = 1L, seq = 0L))
 
         assertEquals(listOf("confirmed", "nueva"), ids(result.strokes))
     }
@@ -224,7 +329,7 @@ class MergeEngineTest {
         // El otro teléfono reenvía un trazo que aquí ya se deshizo/limpió.
         val local = listOf(stroke("a", 1L))
         val result = MergeEngine.mergeRemoteStroke(
-            local, stroke("b", 2L), 0L, deletedIds = setOf("b")
+            local, stroke("b", 2L), deletedIds = setOf("b")
         )
         assertEquals(listOf("a"), ids(result.strokes))
     }

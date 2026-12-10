@@ -66,7 +66,8 @@ fun MessagesScreen(vm: PaoViewModel, onBack: () -> Unit) {
     }
 
     LaunchedEffect(Unit) {
-        vm.loadMessages()
+        // Al abrir la pantalla se espera ver el estado actual, no el cacheado.
+        vm.loadMessages(force = true)
     }
 
     Column(

@@ -8,6 +8,7 @@ import com.apppao.couplecanvas.model.Drawing
 import com.apppao.couplecanvas.model.Stroke
 import com.apppao.couplecanvas.model.StrokeTool
 import com.apppao.couplecanvas.model.isContent
+import com.apppao.couplecanvas.model.isTool
 import kotlinx.serialization.json.Json
 import java.io.File
 
@@ -54,6 +55,46 @@ class HistoryRepository(
         }
     }
 
+    /**
+     * Re-genera una vez los PNG del historial a partir de los JSON guardados.
+     *
+     * Motivo: antes se rasterizaba solo la página, así que los trazos dibujados
+     * en el margen (con zoom/paneo) quedaban recortados y el historial parecía
+     * un zoom. Los días que tienen JSON se reconstruyen completos; los que solo
+     * tienen PNG se dejan intactos.
+     */
+    fun repairRendersOnce(version: Int) {
+        val prefs = context.getSharedPreferences("pao_preferences", Context.MODE_PRIVATE)
+        if (prefs.getInt(KEY_RENDER_VERSION, 0) >= version) return
+        synchronized(lock) {
+            directory.listFiles { file -> file.isFile && file.extension == "json" }
+                ?.forEach { payload ->
+                    val day = payload.nameWithoutExtension
+                    if (!validDay.matches(day)) return@forEach
+                    val drawing = runCatching {
+                        json.decodeFromString(Drawing.serializer(), payload.readText())
+                    }.getOrNull() ?: return@forEach
+                    if (!hasContent(drawing)) return@forEach
+                    // Sin el base64 de una imagen, re-renderizar la perdería:
+                    // mejor conservar el PNG que ya existe.
+                    val imageWithoutData = drawing.strokes.any { stroke ->
+                        (stroke.isTool(StrokeTool.Background) ||
+                            stroke.isTool(StrokeTool.Image)) &&
+                            stroke.imageBase64 == null
+                    }
+                    if (imageWithoutData) return@forEach
+                    runCatching {
+                        val bitmap = render(drawing)
+                        File(directory, "$day.png").outputStream().use { output ->
+                            bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+                        }
+                        bitmap.recycle()
+                    }
+                }
+            prefs.edit().putInt(KEY_RENDER_VERSION, version).apply()
+        }
+    }
+
     /** Importa un historial que vino de la nube, si aún no está en este teléfono. */
     fun import(day: String, drawing: Drawing) {
         synchronized(lock) {
@@ -75,6 +116,15 @@ class HistoryRepository(
             }
             bitmap.recycle()
         }
+    }
+
+    /** Carga los trazos de un día concreto (para exportar su time-lapse). */
+    fun drawing(day: String): Drawing? {
+        val payload = File(directory, "$day.json")
+        if (!payload.exists()) return null
+        return runCatching {
+            json.decodeFromString(Drawing.serializer(), payload.readText())
+        }.getOrNull()
     }
 
     /** Dibujos locales que todavía pueden subirse a Supabase. */
@@ -139,10 +189,17 @@ class HistoryRepository(
         val metrics = context.resources.displayMetrics
         val width = if (drawing.canvasWidth > 0) drawing.canvasWidth else metrics.widthPixels
         val height = if (drawing.canvasHeight > 0) drawing.canvasHeight else metrics.heightPixels
-        return drawingRepository.renderToBitmap(drawing, width, height)
+        // Se rasteriza TODO el contenido, no solo la página: con el margen de
+        // dibujo, los trazos fuera de [0..W]×[0..H] se recortaban y el historial
+        // parecía un zoom en vez del dibujo completo.
+        return drawingRepository.renderContent(
+            drawing,
+            maxDimension = maxOf(width, height, 1)
+        ).bitmap
     }
 
     companion object {
         private val lock = Any()
+        private const val KEY_RENDER_VERSION = "history_render_version"
     }
 }

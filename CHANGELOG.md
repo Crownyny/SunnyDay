@@ -2,6 +2,21 @@
 
 Historial de versiones de SunnyDay. El formato se inspira en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el versionado sigue las reglas de [`VERSIONAMIENTO.md`](VERSIONAMIENTO.md).
 
+## [0.16.0] — 2026-12-10 · versionCode 32
+
+### Añadido
+- **Exportar time-lapse:** convierte el dibujo (el actual o un día del historial) en un vídeo MP4 que reproduce los trazos en orden cronológico y lo guarda en Películas/SunnyDay. Accesible desde «Más» en el lienzo y desde el visor del historial.
+
+### Cambiado
+- **Sincronización más robusta:** generaciones de pendientes (un `redo` ya no se limpia con la confirmación de un envío anterior) y lápidas acotadas a dos días.
+- **Código interno extraído a módulos puros con tests:** caché de imágenes fallidas, política de caché de mensajes, commit de la capa de foto, seguimiento de reintentos, política de historial en segundo plano y geometría del viewport.
+
+### Corregido
+- El vídeo time-lapse publicaba un solo frame por trazo en vez de la duración del plan; ahora drena tras cada frame (sin bloqueo por backpressure). Cubierto por `TimeLapsePlanTest.expandedFramesRepiteCadaTrazoSegunSuDuracion`.
+
+### Notas
+- Sin cambios de esquema; la sincronización sigue siendo compatible entre versiones.
+
 ## [0.15.0] — 2026-12-06 · versionCode 31
 
 ### Añadido
