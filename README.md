@@ -2,7 +2,7 @@
 
 App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo en tiempo real con tu pareja.
 
-## Estado actual (v0.16.1)
+## Estado actual (v0.16.2)
 
 - **Nombre SunnyDay** e **icono del sol** (Icon.png adaptativo).
 - **Título del inicio**: frases de la pareja que rotan, o una **cita única** con estilo editorial. La elección es **por persona** (lo que tú eliges lo ve la otra persona) y se gestiona en «Mensajes».
@@ -16,7 +16,7 @@ App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo
 - **Opacidad** ajustable (10–100 %).
 - **Color de fondo del lienzo** (6 tonos suaves).
 - **Cargar una foto**: como **fondo** (se ve el dibujo encima mientras la colocas) o como **imagen encima del dibujo**. Se puede **arrastrar y pellizcar** antes de confirmar; se sincroniza y la imagen superior se puede deshacer.
-- **Reinicio diario:** al cambiar el día se archiva el dibujo anterior y el lienzo empieza limpio. Cada teléfono archiva su copia antes de aceptar el reinicio del otro, así el historial no se pierde porque el otro teléfono reinicie primero.
+- **Reinicio diario global:** el día de la sala cambia a las **00:00 de Colombia** (`America/Bogota`) para los dos teléfonos, sin importar en qué país esté cada uno. Al cambiar se archiva el dibujo anterior y el lienzo empieza limpio. Si un teléfono estaba desconectado, al volver conserva y reenvía lo que dibujó después del corte; el servidor solo cierra lo anterior al corte y no permite reinicios hacia atrás.
 - **Historial de dibujos:** cuadrícula por día con visor y opción de guardar en galería. **Ahora se guarda en Supabase**, así que los dos teléfonos ven los mismos días y no se pierde si uno reinicia la sala.
 - **Segundo plano:** el servicio de conexión arranca activo por defecto, sobrevive al cerrar la tarea, se reinicia con el teléfono y un worker sube el historial cada 15 minutos aunque la app esté cerrada.
 - **Tablero consistente:** proporción fija 3:4 en todos los dispositivos. Cada trazo guarda el tamaño de página en el que se dibujó y se reescala al tablero local, así que en un teléfono con pantalla distinta ya no se recorta parte del dibujo; al reconectar, la pareja intercambia su página para recolocar también los trazos antiguos.

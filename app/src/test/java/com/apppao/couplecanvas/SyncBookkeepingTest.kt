@@ -190,4 +190,22 @@ class SyncBookkeepingTest {
         s.clearPendingDayResetMarker()
         assertNull(s.pendingDayResetMarkerId())
     }
+
+    @Test
+    fun `un reinicio abandonado no queda como pendiente normal`() {
+        // Regresión: si el marcador deja de ser el del día actual, no debe
+        // quedarse en pendientes y acabar enviándose con `pao_add_stroke`
+        // (saltaría el corte atómico y la validación del servidor).
+        val store = FakeStore()
+        val s = SyncBookkeeping(store)
+        s.load("R")
+        s.markPending("day-R-2026-12-06")
+        s.setPendingDayResetMarker("day-R-2026-12-06")
+
+        s.clearPending("day-R-2026-12-06")
+        s.clearPendingDayResetMarker()
+
+        assertFalse(s.isPending("day-R-2026-12-06"))
+        assertNull(s.pendingDayResetMarkerId())
+    }
 }

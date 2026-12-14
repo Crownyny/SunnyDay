@@ -46,6 +46,7 @@ Cambios:
 - `deleted boolean` = lápida (tombstone). Borrar deja de ser `DELETE` y pasa a marcar `deleted = true`.
 - `pao_get_strokes_seq(p_room)` devuelve los trazos vivos ordenados por `seq` (junto con su `seq`).
 - `clear` y `start_day` pasan a ser **marcado lógico atómico** (un solo `UPDATE`), no `DELETE`.
+- El día es **global**: `dayKey` y el `createdAt` del marcador usan la medianoche de Colombia (`America/Bogota`), la misma para los dos teléfonos.
 
 ### 4.2 SQL (aditivo e idempotente — se añade a `supabase/schema.sql`)
 
@@ -163,8 +164,34 @@ declare
     v_id text := p_marker->>'id';
     v_sender text := coalesce(p_marker->>'sender', '');
     v_created bigint := coalesce((p_marker->>'createdAt')::bigint, 0);
+    v_expected bigint;
+    v_date date;
 begin
-    if v_day is null or v_id is null then
+    if v_day is null or v_id is null
+       or v_day !~ '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$' then
+        return;
+    end if;
+    begin
+        v_date := to_date(v_day, 'YYYY-MM-DD');
+    exception when others then
+        return;
+    end;
+    if to_char(v_date, 'YYYY-MM-DD') <> v_day then
+        return;
+    end if;
+    -- El reloj del servidor es la autoridad: un teléfono con la fecha
+    -- adelantada no puede cortar el día antes de tiempo.
+    if v_date > (now() at time zone 'America/Bogota')::date then
+        return;
+    end if;
+
+    -- El reinicio global es a medianoche de Colombia (America/Bogota).
+    v_expected := (
+        extract(epoch from (
+            v_date::timestamp at time zone 'America/Bogota'
+        )) * 1000
+    )::bigint;
+    if v_created <> v_expected then
         return;
     end if;
 
@@ -179,11 +206,34 @@ begin
         return;
     end if;
 
-    update public.pao_strokes set deleted = true where room = p_room and not deleted;
+    -- El día nunca retrocede: con husos distintos un cliente atrasado podía
+    -- reiniciar al día anterior y limpiar trazos recién dibujados.
+    if exists (
+        select 1 from public.pao_strokes
+        where room = p_room and not deleted
+          and payload->>'tool' = 'day_marker'
+          and payload->>'dayKey' > v_day
+    ) then
+        return;
+    end if;
+
+    -- Solo se cierra lo anterior al inicio del día anunciado. Los trazos del
+    -- otro teléfono posteriores a ese instante se conservan.
+    update public.pao_strokes
+    set deleted = true
+    where room = p_room and not deleted
+      and (
+          (payload->>'tool' = 'day_marker' and payload->>'dayKey' < v_day)
+          or (coalesce(payload->>'tool', '') <> 'day_marker' and created_at < v_created)
+      );
 
     insert into public.pao_strokes (id, room, sender, payload, created_at, deleted)
     values (v_id, p_room, v_sender, p_marker, v_created, false)
-    on conflict (id) do update set deleted = false;
+    on conflict (id) do update
+        set deleted = false,
+            payload = excluded.payload,
+            sender = excluded.sender,
+            created_at = excluded.created_at;
 
     -- Purga lápidas de días anteriores para no crecer indefinidamente.
     delete from public.pao_strokes
@@ -200,6 +250,8 @@ grant execute on function public.pao_get_strokes_seq(text) to anon, authenticate
 notify pgrst, 'reload schema';
 ```
 
+> El esquema incluye además una migración idempotente que alinea las marcas de día vivas con la medianoche de Colombia (`America/Bogota`), la hora global de reinicio de la sala.
+>
 > Nota: `pao_add_stroke` cambia su retorno de `void` a `bigint`. Los clientes antiguos lo ignoran (no leen el cuerpo), así que es compatible.
 
 ### 4.3 Cambios de cliente (Tier B)

@@ -1,7 +1,9 @@
 package com.apppao.couplecanvas
 
 import com.apppao.couplecanvas.model.Stroke
+import com.apppao.couplecanvas.model.isDayMarker
 import com.apppao.couplecanvas.sync.MergeEngine
+import com.apppao.couplecanvas.sync.ROOM_DAY_ZONE
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -137,24 +139,29 @@ class MergeEngineTest {
     }
 
     @Test
-    fun `el corte usa el instante del marcador para no depender de la zona`() {
-        // Teléfonos en zonas distintas: el inicio del día del emisor es 10 h
-        // después del local. El corte debe ser el instante del emisor (idéntico
-        // en ambos teléfonos), no el inicio local del receptor.
-        val zone = ZoneId.systemDefault()
-        val localStart = MergeEngine.startOfDayMs("2001-01-02", zone)
-        val senderStart = localStart + 10L * 60L * 60L * 1000L
+    fun `el corte es el inicio global del dia aunque el marcador sea de otra zona`() {
+        // Una marca heredada con la medianoche del emisor no debe adelantar el
+        // corte: el día de la sala empieza a la medianoche de Colombia.
+        val legacyStart = MergeEngine.startOfDayMs("2001-01-02", madrid)
+        val globalStart = MergeEngine.startOfDayMs("2001-01-02", ROOM_DAY_ZONE)
+        val oldMarker = marker("m-old", "2001-01-01")
+        val before = stroke("antes", globalStart - 1_000L)
+        val after = stroke("despues", globalStart + 1_000L)
+        val newMarker = stroke(
+            "m-new",
+            legacyStart,
+            tool = "day_marker",
+            dayKey = "2001-01-02"
+        )
 
-        val oldMarker = stroke("m-old", senderStart - 1, tool = "day_marker", dayKey = "2001-01-01")
-        val antesDelCambio = stroke("receptor-temprano", localStart + 60L * 60L * 1000L)
-        val despuesDelCambio = stroke("receptor-tarde", senderStart + 60L * 60L * 1000L)
-        val local = listOf(oldMarker, antesDelCambio, despuesDelCambio)
-        val newMarker = stroke("m-new", senderStart, tool = "day_marker", dayKey = "2001-01-02")
+        val result = MergeEngine.mergeRemoteStroke(
+            listOf(oldMarker, before, after),
+            newMarker,
+            zone = ROOM_DAY_ZONE
+        )
 
-        val result = MergeEngine.mergeRemoteStroke(local, newMarker, zone = zone)
-
-        assertEquals(listOf("m-new", "receptor-tarde"), ids(result.strokes))
-        assertEquals(listOf("receptor-temprano"), result.toUndo)
+        assertEquals(listOf("m-new", "despues"), ids(result.strokes))
+        assertEquals(listOf("antes"), result.toUndo)
     }
 
     @Test
@@ -420,5 +427,212 @@ class MergeEngineTest {
 
         assertEquals(1028, result.strokes.single().sourceWidth)
         assertEquals(1371, result.strokes.single().sourceHeight)
+    }
+
+    // ── Cambio de día entre teléfonos con husos distintos ───────────────────
+
+    private val madrid = ZoneId.of("Europe/Madrid")
+
+    private fun marker(id: String, day: String): Stroke = stroke(
+        id = id,
+        createdAt = MergeEngine.startOfDayMs(day, madrid),
+        tool = "day_marker",
+        dayKey = day
+    )
+
+    @Test
+    fun `un fetch con el dia adelantado conserva y reenvia los trazos del dia nuevo`() {
+        // Regresión: el otro teléfono reinició el día (23:00 UTC, su medianoche)
+        // mientras este estaba desconectado. El servidor ya no tiene los trazos
+        // propios posteriores al corte; antes se descartaban al hacer fetch.
+        val newStart = MergeEngine.startOfDayMs("2001-01-02", madrid)
+        val oldMarker = marker("m-old", "2001-01-01")
+        val newMarker = marker("m-new", "2001-01-02")
+        val before = stroke("before", newStart - 1_000L)
+        val after = stroke("after", newStart + 1_000L)
+
+        val result = MergeEngine.mergeHistory(
+            local = listOf(oldMarker, before, after),
+            remote = listOf(newMarker),
+            pendingIds = emptySet(),
+            pendingDayResetMarkerId = null,
+            initialized = true,
+            localPeerId = "device-a",
+            zone = madrid
+        )
+
+        assertEquals(listOf("m-new", "after"), ids(result.strokes))
+        assertEquals(listOf("after"), ids(result.toSend))
+        // Lo anterior al corte se archiva, no se pierde.
+        assertEquals(listOf("m-old", "before"), ids(result.archiveStrokes.orEmpty()))
+    }
+
+    @Test
+    fun `un fetch con el dia atrasado restaura la marca local y sus trazos nuevos`() {
+        // Regresión: un cliente viejo reinició hacia atrás y dejó el servidor en
+        // el día anterior. La marca local más nueva debe mandar y sus trazos
+        // posteriores al corte deben volver a subirse.
+        val newStart = MergeEngine.startOfDayMs("2001-01-02", madrid)
+        val oldMarker = marker("m-old", "2001-01-01")
+        val newMarker = marker("m-new", "2001-01-02")
+        val before = stroke("before", newStart - 1_000L)
+        val after = stroke("after", newStart + 1_000L)
+
+        val result = MergeEngine.mergeHistory(
+            local = listOf(newMarker, before, after),
+            remote = listOf(oldMarker),
+            pendingIds = emptySet(),
+            pendingDayResetMarkerId = null,
+            initialized = true,
+            localPeerId = "device-a",
+            zone = madrid
+        )
+
+        assertEquals(listOf("m-new", "after"), ids(result.strokes))
+        assertEquals(listOf("after"), ids(result.toSend))
+        assertEquals("m-new", result.toStartDay?.id)
+        assertEquals(listOf("m-old", "before"), ids(result.archiveStrokes.orEmpty()))
+    }
+
+    @Test
+    fun `un fetch del mismo dia no resucita un trazo borrado por la pareja`() {
+        val newStart = MergeEngine.startOfDayMs("2001-01-02", madrid)
+        val currentMarker = marker("day-2001-01-02", "2001-01-02")
+        val deletedByPeer = stroke("borrado", newStart + 1_000L)
+
+        val result = MergeEngine.mergeHistory(
+            local = listOf(currentMarker, deletedByPeer),
+            remote = listOf(currentMarker),
+            pendingIds = emptySet(),
+            pendingDayResetMarkerId = null,
+            initialized = true,
+            zone = madrid
+        )
+
+        assertEquals(listOf("day-2001-01-02"), ids(result.strokes))
+        assertTrue(result.toSend.isEmpty())
+    }
+
+    @Test
+    fun `no se reenvia un trazo del dia nuevo si este telefono lo borro`() {
+        val newStart = MergeEngine.startOfDayMs("2001-01-02", madrid)
+        val oldMarker = marker("m-old", "2001-01-01")
+        val newMarker = marker("m-new", "2001-01-02")
+        val after = stroke("after", newStart + 1_000L)
+
+        val result = MergeEngine.mergeHistory(
+            local = listOf(oldMarker, after),
+            remote = listOf(newMarker),
+            pendingIds = emptySet(),
+            pendingDayResetMarkerId = null,
+            initialized = true,
+            deletedIds = setOf("after"),
+            localPeerId = "device-a",
+            zone = madrid
+        )
+
+        assertEquals(listOf("m-new"), ids(result.strokes))
+        assertTrue(result.toSend.isEmpty())
+    }
+
+    @Test
+    fun `un pendiente del dia nuevo no se duplica al conservarlo por el cambio de dia`() {
+        val newStart = MergeEngine.startOfDayMs("2001-01-02", madrid)
+        val oldMarker = marker("m-old", "2001-01-01")
+        val newMarker = marker("m-new", "2001-01-02")
+        val after = stroke("after", newStart + 1_000L)
+
+        val result = MergeEngine.mergeHistory(
+            local = listOf(oldMarker, after),
+            remote = listOf(newMarker),
+            pendingIds = setOf("after"),
+            pendingDayResetMarkerId = null,
+            initialized = true,
+            localPeerId = "device-a",
+            zone = madrid
+        )
+
+        assertEquals(listOf("m-new", "after"), ids(result.strokes))
+        assertEquals(listOf("after"), ids(result.toSend))
+    }
+
+    @Test
+    fun `un fetch con el dia adelantado no resucita trazos ajenos`() {
+        // Si el otro teléfono los borró, su ausencia en el servidor es una
+        // lápida, no una pérdida del reinicio: no se reenvían.
+        val newStart = MergeEngine.startOfDayMs("2001-01-02", madrid)
+        val oldMarker = marker("m-old", "2001-01-01")
+        val newMarker = marker("m-new", "2001-01-02")
+        val partnerAfter = stroke("partner", newStart + 1_000L)
+            .copy(sender = "device-b")
+
+        val result = MergeEngine.mergeHistory(
+            local = listOf(oldMarker, partnerAfter),
+            remote = listOf(newMarker),
+            pendingIds = emptySet(),
+            pendingDayResetMarkerId = null,
+            initialized = true,
+            localPeerId = "device-a",
+            zone = madrid
+        )
+
+        assertEquals(listOf("m-new"), ids(result.strokes))
+        assertTrue(result.toSend.isEmpty())
+    }
+
+    @Test
+    fun `un pendiente anterior al corte se archiva y no pasa al dia nuevo`() {
+        val newStart = MergeEngine.startOfDayMs("2001-01-02", madrid)
+        val oldMarker = marker("m-old", "2001-01-01")
+        val newMarker = marker("m-new", "2001-01-02")
+        val before = stroke("before", newStart - 1_000L)
+
+        val result = MergeEngine.mergeHistory(
+            local = listOf(oldMarker, before),
+            remote = listOf(newMarker),
+            pendingIds = setOf("before"),
+            pendingDayResetMarkerId = null,
+            initialized = true,
+            localPeerId = "device-a",
+            zone = madrid
+        )
+
+        assertEquals(listOf("m-new"), ids(result.strokes))
+        assertTrue(result.toSend.isEmpty())
+        assertEquals(listOf("m-old", "before"), ids(result.archiveStrokes.orEmpty()))
+    }
+
+    @Test
+    fun `toStartDay repone el createdAt global del marcador heredado`() {
+        // Una marca guardada con la medianoche de España (23:00 UTC) no puede
+        // reenviarse tal cual: el servidor la rechazaría por no ser la hora
+        // global de Colombia.
+        val legacyCreated = MergeEngine.startOfDayMs("2001-01-02", madrid)
+        val oldMarker = marker("m-old", "2001-01-01")
+        val localMarker = stroke(
+            id = "m-new",
+            createdAt = legacyCreated,
+            tool = "day_marker",
+            dayKey = "2001-01-02"
+        )
+        val globalStart = MergeEngine.startOfDayMs("2001-01-02", ROOM_DAY_ZONE)
+        val after = stroke("after", globalStart + 1_000L)
+
+        val result = MergeEngine.mergeHistory(
+            local = listOf(localMarker, after),
+            remote = listOf(oldMarker),
+            pendingIds = emptySet(),
+            pendingDayResetMarkerId = null,
+            initialized = true,
+            localPeerId = "device-a",
+            zone = ROOM_DAY_ZONE
+        )
+
+        assertEquals(globalStart, result.toStartDay?.createdAt)
+        assertEquals(
+            globalStart,
+            result.strokes.first { it.isDayMarker }.createdAt
+        )
+        assertEquals(listOf("after"), ids(result.toSend))
     }
 }

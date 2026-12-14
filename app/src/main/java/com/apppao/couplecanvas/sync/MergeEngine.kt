@@ -5,7 +5,6 @@ import com.apppao.couplecanvas.model.hasSourcePage
 import com.apppao.couplecanvas.model.isDayMarker
 import java.time.LocalDate
 import java.time.ZoneId
-import kotlin.math.abs
 
 /**
  * Lógica **pura** de convergencia del lienzo: sin Android, sin corrutinas y sin
@@ -29,6 +28,12 @@ object MergeEngine {
         val toUndo: List<String> = emptyList(),
         /** Trazos de un día anterior que deben archivarse, si procede. */
         val archiveStrokes: List<Stroke>? = null,
+        /**
+         * Marcador local que debe restaurarse con `pao_start_day` (el servidor
+         * se quedó en un día anterior). No se envía como trazo normal: el
+         * reinicio debe hacer su corte atómico.
+         */
+        val toStartDay: Stroke? = null,
         /** Nuevo conjunto de ids pendientes; `null` = no tocar el actual. */
         val pendingIds: Set<String>? = null,
         /** Nueva marca de «sala inicializada»; `null` = no tocar la actual. */
@@ -43,30 +48,21 @@ object MergeEngine {
      * Devuelve 0 si el formato es inválido, de modo que el merge conserva el
      * contenido (mejor conservar de más que perder trazos por un día corrupto).
      */
-    fun startOfDayMs(dayKey: String, zone: ZoneId = ZoneId.systemDefault()): Long =
+    fun startOfDayMs(dayKey: String, zone: ZoneId = ROOM_DAY_ZONE): Long =
         runCatching {
             LocalDate.parse(dayKey).atStartOfDay(zone).toInstant().toEpochMilli()
         }.getOrDefault(0L)
 
     /**
-     * Instante de corte para el día [dayKey].
+     * Instante de corte para el día [dayKey]: su inicio en la zona global de
+     * la sala ([ROOM_DAY_ZONE]).
      *
-     * Prefiere el `createdAt` del marcador, que es el inicio de ese día en la
-     * zona del EMISOR y, por tanto, un instante idéntico para los dos
-     * teléfonos aunque estén en zonas distintas. Si no es plausible (a más de
-     * 26 h del inicio calculado en la zona local, p. ej. un reloj muy mal o un
-     * marcador corrupto), cae al cálculo local para no archivar de más.
+     * No se usa el `createdAt` del marcador porque las marcas guardadas por
+     * versiones antiguas apuntan a la medianoche local de cada teléfono; el
+     * día de la sala ya es global y debe cortarse siempre en el mismo instante.
      */
-    private fun dayCutoffMs(marker: Stroke, dayKey: String, zone: ZoneId): Long {
-        val localStart = startOfDayMs(dayKey, zone)
-        val created = marker.createdAt
-        val windowMs = 26L * 60L * 60L * 1000L
-        return if (created > 0L && abs(created - localStart) <= windowMs) {
-            created
-        } else {
-            localStart
-        }
-    }
+    private fun dayCutoffMs(dayKey: String, zone: ZoneId): Long =
+        startOfDayMs(dayKey, zone)
 
     /**
      * Día con el que archivar el snapshot reemplazado por un marcador más
@@ -89,6 +85,26 @@ object MergeEngine {
     /** `true` si [value] es una fecha ISO `yyyy-MM-dd` válida. */
     private fun isIsoDay(value: String): Boolean =
         runCatching { LocalDate.parse(value) }.isSuccess
+
+    /** Marcador del día más reciente de la lista, o `null` si no hay válido. */
+    private fun latestDayMarker(strokes: List<Stroke>): Stroke? =
+        strokes
+            .filter { it.isDayMarker }
+            .mapNotNull { marker ->
+                marker.dayKey?.takeIf(::isIsoDay)?.let { day -> marker to day }
+            }
+            .maxByOrNull { it.second }
+            ?.first
+
+    /**
+     * Repone el `createdAt` del marcador al inicio global de su día. Las marcas
+     * guardadas por versiones antiguas apuntan a la medianoche local y el
+     * servidor las rechazaría con la hora global.
+     */
+    private fun Stroke.normalizedForRoomDay(zone: ZoneId): Stroke {
+        val day = dayKey ?: return this
+        return copy(createdAt = startOfDayMs(day, zone))
+    }
 
     /** Aplica un `undo` remoto: elimina el trazo por id, si existe. */
     fun mergeRemoteUndo(local: List<Stroke>, strokeId: String): MergeResult {
@@ -128,7 +144,7 @@ object MergeEngine {
         local: List<Stroke>,
         stroke: Stroke,
         deletedIds: Set<String> = emptySet(),
-        zone: ZoneId = ZoneId.systemDefault()
+        zone: ZoneId = ROOM_DAY_ZONE
     ): MergeResult {
         // Un trazo borrado/deshecho localmente no debe resucitar por un reenvío.
         if (stroke.id in deletedIds) return unchanged(local)
@@ -146,7 +162,7 @@ object MergeEngine {
                 // reloj del receptor. Si el otro teléfono ya cambió de día y este
                 // aún no, se archiva igualmente lo del día anterior (antes se
                 // mezclaba con el nuevo porque el corte salía del reloj local).
-                val cutoff = dayCutoffMs(stroke, newDay, zone)
+                val cutoff = dayCutoffMs(newDay, zone)
                 val keep = local.filter { !it.isDayMarker && it.createdAt >= cutoff }
                 val oldStrokes = local.filter { it.isDayMarker || it.createdAt < cutoff }
                 return MergeResult(
@@ -209,16 +225,17 @@ object MergeEngine {
         pendingIds: Set<String>,
         pendingDayResetMarkerId: String?,
         initialized: Boolean,
-        deletedIds: Set<String> = emptySet()
+        deletedIds: Set<String> = emptySet(),
+        localPeerId: String = "",
+        zone: ZoneId = ROOM_DAY_ZONE
     ): MergeResult {
         // Nunca se re-añade un trazo que este dispositivo borró/deshizo/limpió,
         // aunque el fetch devuelva una vista anterior o el otro teléfono lo
         // reenvíe. Es el complemento cliente de las lápidas del servidor.
         val liveLocal = local.filter { it.id !in deletedIds }
-        val liveRemote = remote.filter { it.id !in deletedIds }
-        val remoteIds = liveRemote.mapTo(HashSet()) { it.id }
+        val remoteFiltered = remote.filter { it.id !in deletedIds }
 
-        if (liveRemote.isEmpty()) {
+        if (remoteFiltered.isEmpty()) {
             if (!initialized) {
                 // Primera vez en la sala: se comparte todo lo local.
                 return MergeResult(
@@ -247,19 +264,112 @@ object MergeEngine {
             )
         }
 
-        // Se conservan/reenvían solo los trazos PROPIOS aún sin confirmar
-        // (pendingUploads). No se reenvían "recientes" ajenos: si el otro
-        // teléfono los deshizo, reenviarlos los resucitaría (el upsert quita
-        // la lápida). Esto elimina el `createdAt > cutoff` anterior.
+        val localMarker = latestDayMarker(liveLocal)
+        val remoteMarker = latestDayMarker(remoteFiltered)
+        val localDay = localMarker?.dayKey
+        val remoteDay = remoteMarker?.dayKey
+        val dayMismatch = localMarker != null &&
+            remoteMarker != null &&
+            localDay != remoteDay
+        val localDayIsNewer = dayMismatch && localDay!! > remoteDay!!
+        val newerMarker = when {
+            !dayMismatch -> null
+            localDayIsNewer -> localMarker?.normalizedForRoomDay(zone)
+            else -> remoteMarker
+        }
+        // Si la marca local es más nueva, el servidor se quedó en un día
+        // anterior (p. ej. un reinicio hacia atrás de una versión vieja). Se
+        // descarta esa marca remota y se restaura la local.
+        val remoteWithoutOldMarker = if (localDayIsNewer) {
+            remoteFiltered.filterNot {
+                it.isDayMarker && (it.dayKey ?: "") < localDay!!
+            }
+        } else {
+            remoteFiltered
+        }
+        // Con días distintos manda el más nuevo: los trazos remotos del día
+        // anterior ya están archivados y no deben volver al lienzo actual.
+        val cutoff = if (dayMismatch) {
+            dayCutoffMs(newerMarker!!.dayKey!!, zone)
+        } else {
+            null
+        }
+        val liveRemote = if (cutoff == null) {
+            remoteWithoutOldMarker
+        } else {
+            remoteWithoutOldMarker.filter {
+                it.isDayMarker || it.createdAt >= cutoff
+            }
+        }
+        val remoteIds = liveRemote.mapTo(HashSet()) { it.id }
+
+        // En el MISMO día se conservan/reenvían solo los trazos propios aún sin
+        // confirmar (pendingUploads). No se reenvían "recientes" ajenos: si el
+        // otro teléfono los deshizo, reenviarlos los resucitaría (el upsert
+        // quita la lápida). Con un cambio de día sí se conservan los propios
+        // posteriores al corte, que es el caso de `rolloverKept`.
         val pending = liveLocal.filter {
             it.id !in remoteIds &&
                 it.id in pendingIds &&
-                it.id != pendingDayResetMarkerId
+                it.id != pendingDayResetMarkerId &&
+                (cutoff == null || it.createdAt >= cutoff)
         }
-        val merged = (liveRemote + pending).sortedWith(StrokeDrawOrder)
+
+        // Con un cambio de día entre el estado local y el servidor, los trazos
+        // propios posteriores al corte pudieron borrarse en el reinicio del
+        // otro teléfono mientras este estaba desconectado. Se conservan y se
+        // reenvían; los anteriores al corte pertenecen al día archivado y no
+        // se resucitan.
+        val rolloverKept = if (cutoff != null) {
+            liveLocal.filter { stroke ->
+                val ownStroke = localPeerId.isBlank() ||
+                    stroke.sender == localPeerId ||
+                    stroke.sender.isBlank()
+                !stroke.isDayMarker &&
+                    ownStroke &&
+                    stroke.id !in remoteIds &&
+                    stroke.id != pendingDayResetMarkerId &&
+                    stroke.createdAt >= cutoff
+            }
+        } else {
+            emptyList()
+        }
+        val localMarkerForState = if (localDayIsNewer) {
+            localMarker?.normalizedForRoomDay(zone)
+        } else {
+            null
+        }
+        val toStartDay = localMarkerForState?.takeIf {
+            it.id != pendingDayResetMarkerId
+        }
+        val toSend = (pending + rolloverKept).distinctBy { it.id }
+        val merged = (
+            liveRemote +
+                rolloverKept +
+                pending +
+                listOfNotNull(localMarkerForState)
+            )
+            .distinctBy { it.id }
+            .sortedWith(StrokeDrawOrder)
+        // Con un día distinto, lo local anterior al corte es el dibujo que se
+        // cierra. Debe archivarse antes de quitarlo del lienzo: si este
+        // teléfono estaba desconectado, aún no lo había archivado. Si el
+        // servidor se quedó atrás, su marca vieja identifica el día a cerrar.
+        val archiveStrokes = if (dayMismatch && cutoff != null) {
+            if (localDayIsNewer) {
+                listOfNotNull(remoteMarker) +
+                    liveLocal.filter { !it.isDayMarker && it.createdAt < cutoff }
+            } else {
+                liveLocal.filter { it.isDayMarker || it.createdAt < cutoff }
+            }
+        } else {
+            null
+        }
         return MergeResult(
             strokes = merged,
-            toSend = pending,
+            toSend = toSend,
+            archiveStrokes = archiveStrokes,
+            toStartDay = toStartDay,
             initialized = true
         )
     }

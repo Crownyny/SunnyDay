@@ -140,8 +140,36 @@ declare
     v_id text := p_marker->>'id';
     v_sender text := coalesce(p_marker->>'sender', '');
     v_created bigint := coalesce((p_marker->>'createdAt')::bigint, 0);
+    v_expected bigint;
+    v_date date;
 begin
-    if v_day is null or v_id is null then
+    if v_day is null or v_id is null
+       or v_day !~ '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$' then
+        return;
+    end if;
+    begin
+        v_date := to_date(v_day, 'YYYY-MM-DD');
+    exception when others then
+        return;
+    end;
+    if to_char(v_date, 'YYYY-MM-DD') <> v_day then
+        return;
+    end if;
+    -- El reloj del servidor es la autoridad: un teléfono con la fecha
+    -- adelantada no puede cortar el día antes de tiempo.
+    if v_date > (now() at time zone 'America/Bogota')::date then
+        return;
+    end if;
+
+    -- El reinicio global es a medianoche de Colombia (America/Bogota). Una
+    -- versión vieja con otra hora local manda un createdAt distinto: se
+    -- rechaza para que no corte el día antes de tiempo.
+    v_expected := (
+        extract(epoch from (
+            v_date::timestamp at time zone 'America/Bogota'
+        )) * 1000
+    )::bigint;
+    if v_created <> v_expected then
         return;
     end if;
 
@@ -157,16 +185,82 @@ begin
         return;
     end if;
 
-    update public.pao_strokes set deleted = true where room = p_room and not deleted;
+    -- El día de la sala nunca retrocede. Con husos horarios distintos un
+    -- cliente atrasado podía "reiniciar" al día anterior y limpiar trazos
+    -- recién dibujados por el otro; esa marca se ignora.
+    if exists (
+        select 1
+        from public.pao_strokes
+        where room = p_room and not deleted
+          and payload->>'tool' = 'day_marker'
+          and payload->>'dayKey' > v_day
+    ) then
+        return;
+    end if;
+
+    -- Solo se cierra lo anterior al inicio del día que anuncia el marcador.
+    -- Los trazos del otro teléfono posteriores a ese instante (su día todavía
+    -- en curso) se conservan; el cliente los reenvía si hace falta.
+    update public.pao_strokes
+    set deleted = true
+    where room = p_room and not deleted
+      and (
+          (payload->>'tool' = 'day_marker' and payload->>'dayKey' < v_day)
+          or (coalesce(payload->>'tool', '') <> 'day_marker' and created_at < v_created)
+      );
 
     insert into public.pao_strokes (id, room, sender, payload, created_at, deleted)
     values (v_id, p_room, v_sender, p_marker, v_created, false)
-    on conflict (id) do update set deleted = false;
+    on conflict (id) do update
+        set deleted = false,
+            payload = excluded.payload,
+            sender = excluded.sender,
+            created_at = excluded.created_at;
 
     delete from public.pao_strokes
     where room = p_room and deleted and seq < (
         select seq from public.pao_strokes where room = p_room and id = v_id
     );
+end;
+$$;
+
+-- Alinea las marcas de día vivas con la hora global de Colombia (medianoche
+-- de America/Bogota). Idempotente: se puede re-ejecutar sin efectos extra.
+do $$
+declare
+    r record;
+    v_date date;
+    v_ms bigint;
+begin
+    for r in
+        select id, payload
+        from public.pao_strokes
+        where deleted = false
+          and payload->>'tool' = 'day_marker'
+          and payload->>'dayKey' ~ '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
+    loop
+        begin
+            v_date := to_date(r.payload->>'dayKey', 'YYYY-MM-DD');
+            if to_char(v_date, 'YYYY-MM-DD') <> r.payload->>'dayKey' then
+                continue;
+            end if;
+            v_ms := (
+                extract(epoch from (
+                    v_date::timestamp at time zone 'America/Bogota'
+                )) * 1000
+            )::bigint;
+            update public.pao_strokes
+            set payload = jsonb_set(
+                r.payload,
+                '{createdAt}',
+                to_jsonb(v_ms)
+            )
+            where id = r.id;
+        exception when others then
+            -- Una marca corrupta no debe abortar la migración completa.
+            raise notice 'Marca de día inválida en %: %', r.id, r.payload->>'dayKey';
+        end;
+    end loop;
 end;
 $$;
 

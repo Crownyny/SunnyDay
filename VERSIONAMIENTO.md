@@ -98,6 +98,7 @@ Las entradas recientes están en [`CHANGELOG.md`](CHANGELOG.md); el histórico c
 
 | Versión | versionCode | Resumen |
 |---|---|---|
+| 0.16.2 | 34 | Reinicio diario global a medianoche de Colombia; nunca hacia atrás y conserva/reenvía los trazos del día nuevo si el otro teléfono estaba desconectado |
 | 0.16.1 | 33 | Trazos reescalados entre tableros de distinto tamaño; intercambio de página al reconectar para recolocar los antiguos |
 | 0.16.0 | 32 | Exportar time-lapse (MP4) del dibujo actual y de cada día del historial; sync más robusta (generaciones y lápidas acotadas) |
 | 0.15.0 | 31 | Nombres editables sincronizados, cita editorial por persona (con subtítulo), fondo «Dibujo completo» ajustable y menos egress |

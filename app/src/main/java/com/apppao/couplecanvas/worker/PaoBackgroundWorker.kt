@@ -11,9 +11,10 @@ import com.apppao.couplecanvas.data.HistoryRepository
 import com.apppao.couplecanvas.model.Drawing
 import com.apppao.couplecanvas.model.HistoryRecord
 import com.apppao.couplecanvas.model.isDayMarker
+import com.apppao.couplecanvas.sync.DayBoundaryPolicy
 import com.apppao.couplecanvas.sync.SupabaseApi
+import com.apppao.couplecanvas.sync.currentRoomDay
 import com.apppao.couplecanvas.widget.PaoWidgetProvider
-import java.time.LocalDate
 
 /**
  * Trabajo periódico: mantiene el widget al día y sube a Supabase el historial
@@ -35,10 +36,10 @@ class PaoBackgroundWorker(
         val history = HistoryRepository(app, repository)
         val drawing = repository.load()
         val markerDay = drawing.strokes.lastOrNull { it.isDayMarker }?.dayKey
-        val today = LocalDate.now().toString()
+        val today = currentRoomDay()
 
         // Archivo local (sin red, idempotente): se mantiene en cada pasada.
-        if (markerDay != null && markerDay != today) {
+        if (markerDay != null && DayBoundaryPolicy.shouldArchivePastDay(markerDay, today)) {
             runCatching { history.archive(markerDay, drawing) }
         }
 
@@ -56,7 +57,10 @@ class PaoBackgroundWorker(
 
         var allOk = true
         val pending = mutableListOf<Pair<String, Drawing>>()
-        if (markerDay != null && markerDay != today && markerDay !in remoteDays) {
+        if (markerDay != null &&
+            DayBoundaryPolicy.shouldArchivePastDay(markerDay, today) &&
+            markerDay !in remoteDays
+        ) {
             pending += markerDay to drawing
         }
         val local = history.localDrawings()

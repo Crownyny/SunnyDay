@@ -2,6 +2,18 @@
 
 Historial de versiones de SunnyDay. El formato se inspira en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el versionado sigue las reglas de [`VERSIONAMIENTO.md`](VERSIONAMIENTO.md).
 
+## [0.16.2] — 2026-12-14 · versionCode 34
+
+### Corregido
+- **Trazos que desaparecían al cambiar el día en husos distintos:** el reinicio diario usaba la medianoche local de cada teléfono. El que cambiaba primero archivaba y borraba lo que el otro aún estaba dibujando; además el teléfono atrasado podía reiniciar hacia atrás y limpiar la sala otra vez. Ahora el día de la sala cambia a una **hora global: medianoche de Colombia** (`America/Bogota`, UTC−5), tanto en el cliente como en `pao_start_day`.
+- **Protección al reconectar:** si un teléfono estaba desconectado durante el reinicio, al volver conserva y reenvía sus trazos posteriores al corte; los anteriores se archivan. El servidor solo cierra lo anterior al corte y rechaza marcas de día retroactivas o con otra hora. Cubierto por `MergeEngineTest`, `DayBoundaryPolicyTest` y `RoomDayTest`.
+
+### Requiere
+- Ejecutar en Supabase el SQL actualizado de `pao_start_day` y la migración de marcas de día de [`supabase/schema.sql`](supabase/schema.sql) (idempotente).
+
+### Notas
+- El historial usa las fechas del día de Colombia. Los registros antiguos (fechas de España) se conservan; durante el cambio puede haber un día con etiqueta solapada, sin pérdida de trazos.
+
 ## [0.16.1] — 2026-12-14 · versionCode 33
 
 ### Corregido

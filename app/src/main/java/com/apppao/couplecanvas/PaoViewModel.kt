@@ -37,8 +37,11 @@ import com.apppao.couplecanvas.model.isTool
 import com.apppao.couplecanvas.model.widthInPageSpace
 import com.apppao.couplecanvas.model.withPeerPageIfLegacy
 import com.apppao.couplecanvas.service.KeepAliveService
+import com.apppao.couplecanvas.sync.DayBoundaryPolicy
 import com.apppao.couplecanvas.sync.MergeEngine
 import com.apppao.couplecanvas.sync.PendingRetryTracker
+import com.apppao.couplecanvas.sync.currentRoomDay
+import com.apppao.couplecanvas.sync.startOfRoomDay
 import com.apppao.couplecanvas.sync.PrefsStore
 import com.apppao.couplecanvas.sync.StrokeDrawOrder
 import com.apppao.couplecanvas.sync.SupabaseApi
@@ -57,8 +60,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.time.LocalDate
-import java.time.ZoneId
 import java.util.UUID
 import kotlin.math.roundToInt
 
@@ -566,9 +567,11 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
             sourceWidth = pageWidth,
             sourceHeight = pageHeight
         )
-        val today = LocalDate.now().toString()
+        val today = currentRoomDay()
         val markerDay = drawing.strokes.lastOrNull { it.isDayMarker }?.dayKey
-        if (historyLoaded && markerDay != null && markerDay != today) {
+        if (historyLoaded && markerDay != null &&
+            DayBoundaryPolicy.shouldStartNewDay(markerDay, today)
+        ) {
             // Cambio de día: reinicia y después añade el trazo; antes se perdía.
             viewModelScope.launch {
                 dayResetMutex.withLock {
@@ -770,11 +773,37 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun sendStartDay(marker: Stroke) {
         sync.markPending(marker.id)
+        // Debe sobrevivir a un fallo de red: al reconectar, `retryPendingStrokes`
+        // reencamina el marcador a `pao_start_day`, nunca a `pao_add_stroke`.
+        // No se reescribe en cada reintento de 5 s: solo si cambió de marcador.
+        if (sync.pendingDayResetMarkerId() != marker.id) {
+            sync.setPendingDayResetMarker(marker.id)
+        }
+        // El servidor rechaza un día futuro; se espera sin gastar RPC hasta
+        // que el día global de la sala lo alcance.
+        val day = marker.dayKey
+        val today = currentRoomDay()
+        if (day != null && DayBoundaryPolicy.isMarkerAhead(day, today)) {
+            retryStartDay(marker)
+            return
+        }
+        if (day != null && day < today) {
+            // Marcador atrasado: el reinicio local creará el del día actual.
+            sync.clearPending(marker.id)
+            if (sync.pendingDayResetMarkerId() == marker.id) {
+                sync.clearPendingDayResetMarker()
+            }
+            return
+        }
         syncManager.startDay(marker) { ok ->
             if (ok) {
                 sync.clearPending(marker.id)
-                sync.clearPendingDayResetMarker()
-                val today = LocalDate.now().toString()
+                // Un callback viejo no debe borrar el reinicio de un marcador
+                // más nuevo (p. ej. tras un cambio de día/reloj).
+                if (sync.pendingDayResetMarkerId() == marker.id) {
+                    sync.clearPendingDayResetMarker()
+                }
+                val today = currentRoomDay()
                 if (drawing.strokes.lastOrNull { it.isDayMarker }?.dayKey == today) {
                     drawing.strokes
                         .filter { !it.isDayMarker }
@@ -799,11 +828,25 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     private fun resumePendingDayReset() {
         if (roomCode == null) return
         val markerId = sync.pendingDayResetMarkerId() ?: return
-        val today = LocalDate.now().toString()
-        val marker = drawing.strokes.lastOrNull {
-            it.isDayMarker && it.dayKey == today
-        }
+        val today = currentRoomDay()
+        val marker = drawing.strokes.lastOrNull { it.isDayMarker }
         if (marker == null || marker.id != markerId) {
+            // El marcador ya no es el último: no debe reintentarse como trazo
+            // normal (saltaría la validación y el corte atómico).
+            sync.clearPending(markerId)
+            sync.clearPendingDayResetMarker()
+            return
+        }
+        val day = marker.dayKey
+        if (day != null && DayBoundaryPolicy.isMarkerAhead(day, today)) {
+            // El día global aún no lo alcanzó (reloj atrasado): se mantiene el
+            // aviso y se reintenta, sin mandar un día futuro al servidor.
+            retryStartDay(marker)
+            return
+        }
+        if (day != today) {
+            // Marcador atrasado: el reinicio local creará el del día actual.
+            sync.clearPending(markerId)
             sync.clearPendingDayResetMarker()
             return
         }
@@ -1467,7 +1510,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun resetDayIfNeeded() {
-        val today = LocalDate.now().toString()
+        val today = currentRoomDay()
         // Acota las lápidas una vez por día, aunque el marcador ya venga del
         // día siguiente (teléfonos con relojes desfasados).
         sync.rotateDeletedIfNeeded(today)
@@ -1481,13 +1524,13 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
+        // Con husos distintos, el otro teléfono puede ir un día por delante.
+        // Reiniciar hacia atrás volvía a limpiar la sala y borraba trazos.
+        if (!DayBoundaryPolicy.shouldStartNewDay(markerDay, today)) return
+
         val snapshot = drawing
-        val startOfToday = runCatching {
-            LocalDate.now()
-                .atStartOfDay(ZoneId.systemDefault())
-                .toInstant()
-                .toEpochMilli()
-        }.getOrDefault(System.currentTimeMillis())
+        val startOfToday = runCatching { startOfRoomDay(today) }
+            .getOrDefault(System.currentTimeMillis())
 
         val oldStrokes = snapshot.strokes.filter {
             it.isDayMarker || it.createdAt < startOfToday
@@ -1505,6 +1548,8 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         sync.unmarkDeleted(oldStrokes.map { it.id })
         val keepPending = (newStrokes.map { it.id } + newMarker.id).toSet()
         sync.retainPending(keepPending)
+        // Antes del persist: si el proceso muere aquí, al volver se reintenta
+        // el reinicio en vez de mandar el marcador como trazo normal.
         sync.setPendingDayResetMarker(newMarker.id)
         newStrokes.forEach { sync.markPending(it.id) }
         persist()
@@ -1517,7 +1562,9 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
             .lastOrNull { it.isDayMarker }
             ?.dayKey
             ?: return
-        if (markerDay == LocalDate.now().toString()) return
+        if (!DayBoundaryPolicy.shouldArchivePastDay(markerDay, currentRoomDay())) {
+            return
+        }
         viewModelScope.launch { archiveSnapshot(markerDay, snapshot) }
     }
 
@@ -1605,12 +1652,8 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun dayMarker(day: String): Stroke {
-        val createdAt = runCatching {
-            LocalDate.parse(day)
-                .atStartOfDay(ZoneId.systemDefault())
-                .toInstant()
-                .toEpochMilli()
-        }.getOrDefault(System.currentTimeMillis())
+        val createdAt = runCatching { startOfRoomDay(day) }
+            .getOrDefault(System.currentTimeMillis())
 
         return Stroke(
             id = "day-${roomCode ?: "local"}-$day",
@@ -1676,8 +1719,19 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
                 pendingIds = sync.pendingIds,
                 pendingDayResetMarkerId = sync.pendingDayResetMarkerId(),
                 initialized = initialized,
-                deletedIds = sync.deletedIds
+                deletedIds = sync.deletedIds,
+                localPeerId = peerId
             )
+
+            merge.archiveStrokes?.let { old ->
+                // El fetch trae un día nuevo y lo local anterior al corte aún
+                // no estaba archivado (p. ej. este teléfono estaba apagado).
+                val supersededDay = MergeEngine.archiveDayFor(old, null)
+                if (supersededDay != null) {
+                    val snapshot = drawing.copy(strokes = old)
+                    viewModelScope.launch { archiveSnapshot(supersededDay, snapshot) }
+                }
+            }
 
             sync.replacePending(merge.pendingIds)
             if (merge.initialized == true) {
@@ -1687,6 +1741,11 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
             if (merge.strokes != drawing.strokes) {
                 drawing = drawing.copy(strokes = merge.strokes)
                 persist()
+            }
+            merge.toStartDay?.let { marker ->
+                // Solo se restaura el día que la sala ya alcanzó; una marca
+                // futura (versión vieja) espera a que el día global llegue.
+                if (marker.dayKey == currentRoomDay()) sendStartDay(marker)
             }
             merge.toSend.forEach { sendLocalStroke(it) }
             ensureImagesDownloaded()
@@ -1699,6 +1758,13 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun applyRemoteStroke(stroke: Stroke) {
         val incoming = stroke.withKnownPeerPage()
+        // Una versión con otra hora local puede anunciar un día futuro; no se
+        // aplica hasta que el día global de la sala lo alcance.
+        if (incoming.isDayMarker &&
+            DayBoundaryPolicy.isMarkerAhead(incoming.dayKey, currentRoomDay())
+        ) {
+            return
+        }
         val merge = MergeEngine.mergeRemoteStroke(drawing.strokes, incoming, sync.deletedIds)
         if (merge.strokes == drawing.strokes) return
 
