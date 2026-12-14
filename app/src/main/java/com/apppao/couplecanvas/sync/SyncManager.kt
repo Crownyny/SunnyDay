@@ -27,6 +27,8 @@ class SyncManager(
         fun onRemoteClear()
         fun onRemoteViewport(viewport: ViewportRect)
         fun onRemoteProfile(name: String, titleStyle: String?, subtitle: String?)
+        fun onRemoteCanvas(width: Int, height: Int)
+        fun onRemoteHello()
         fun onStatus(status: SyncStatus)
     }
 
@@ -217,6 +219,29 @@ class SyncManager(
         realtime?.send(SyncMessage(type = SyncMessageType.Viewport.key, viewport = viewport))
     }
 
+    /**
+     * Saludo de conexión. El otro teléfono lo responde reenviando perfil y
+     * página: los broadcasts no se guardan, así que quien ya estaba conectado
+     * debe anunciarse cuando la pareja entra al canal.
+     */
+    fun sendHello() {
+        realtime?.send(SyncMessage(type = SyncMessageType.Hello.key))
+    }
+
+    /**
+     * Comparte el tamaño del espacio de página local. Permite reescalar los
+     * trazos antiguos, que no guardan su página de origen.
+     */
+    fun sendCanvas(width: Int, height: Int) {
+        realtime?.send(
+            SyncMessage(
+                type = SyncMessageType.Canvas.key,
+                canvasWidth = width,
+                canvasHeight = height
+            )
+        )
+    }
+
     /** Comparte nombre, estilo y subtítulo propios; la pareja los guarda. */
     fun sendProfile(name: String, titleStyle: String, subtitle: String) {
         realtime?.send(
@@ -260,6 +285,14 @@ class SyncManager(
                 SyncMessageType.Profile -> message.name?.let {
                     listener.onRemoteProfile(it, message.titleStyle, message.subtitle)
                 }
+                SyncMessageType.Canvas -> {
+                    val width = message.canvasWidth
+                    val height = message.canvasHeight
+                    if (width != null && height != null && width > 0 && height > 0) {
+                        listener.onRemoteCanvas(width, height)
+                    }
+                }
+                SyncMessageType.Hello -> listener.onRemoteHello()
                 else -> Unit
             }
         }

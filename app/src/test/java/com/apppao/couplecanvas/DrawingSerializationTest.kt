@@ -65,6 +65,35 @@ class DrawingSerializationTest {
     }
 
     @Test
+    fun roundTripKeepsStrokeSourcePage() {
+        val stroke = Stroke(
+            points = listOf(DrawPoint(100f, 200f)),
+            sourceWidth = 1028,
+            sourceHeight = 1371
+        )
+        val drawing = Drawing(strokes = listOf(stroke))
+
+        val encoded = json.encodeToString(Drawing.serializer(), drawing)
+        val decoded = json.decodeFromString(Drawing.serializer(), encoded)
+
+        assertEquals(1028, decoded.strokes.single().sourceWidth)
+        assertEquals(1371, decoded.strokes.single().sourceHeight)
+        assertEquals(drawing, decoded)
+    }
+
+    @Test
+    fun aStrokeWithoutSourcePageDefaultsToZero() {
+        val legacyJson = """
+            {"strokes":[{"id":"a","points":[{"x":1.0,"y":2.0}]}],"canvasWidth":0,"canvasHeight":0}
+        """.trimIndent()
+
+        val decoded = json.decodeFromString(Drawing.serializer(), legacyJson)
+
+        assertEquals(0, decoded.strokes.single().sourceWidth)
+        assertEquals(0, decoded.strokes.single().sourceHeight)
+    }
+
+    @Test
     fun missingBrushFieldDefaultsToPen() {
         val legacyJson = """
             {"strokes":[{"id":"a","points":[{"x":1.0,"y":2.0}]}],"canvasWidth":0,"canvasHeight":0}

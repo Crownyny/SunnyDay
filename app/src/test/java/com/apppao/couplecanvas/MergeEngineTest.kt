@@ -333,4 +333,92 @@ class MergeEngineTest {
         )
         assertEquals(listOf("a"), ids(result.strokes))
     }
+
+    // ── preservePageStamps ────────────────────────────────────────────────────
+
+    @Test
+    fun `preservePageStamps conserva la pagina local frente a un fetch antiguo`() {
+        // Regresión: al abrir la app sin la pareja conectada, el servidor
+        // devuelve el trazo antiguo sin sourceWidth. Reemplazar la copia local
+        // hacía reaparecer el recorte en el tablero pequeño.
+        val local = listOf(
+            stroke("a", 1L).copy(sourceWidth = 1028, sourceHeight = 1371)
+        )
+        val remote = listOf(stroke("a", 1L))
+
+        val result = MergeEngine.preservePageStamps(local, remote)
+
+        assertEquals(1028, result.single().sourceWidth)
+        assertEquals(1371, result.single().sourceHeight)
+    }
+
+    @Test
+    fun `preservePageStamps traslada solo la marca y respeta el resto del servidor`() {
+        // El fetch puede traer campos más nuevos (seq, imageUrl) sin la marca.
+        // Se conserva la marca local, pero el resto lo manda el servidor.
+        val local = listOf(
+            stroke("a", 1L).copy(
+                sourceWidth = 1028,
+                sourceHeight = 1371,
+                imageBase64 = "base64-local"
+            )
+        )
+        val remote = listOf(
+            stroke("a", 1L, seq = 42L).copy(imageUrl = "https://example/x.jpg")
+        )
+
+        val result = MergeEngine.preservePageStamps(local, remote).single()
+
+        assertEquals(1028, result.sourceWidth)
+        assertEquals(1371, result.sourceHeight)
+        assertEquals(42L, result.seq)
+        assertEquals("https://example/x.jpg", result.imageUrl)
+        assertNull(result.imageBase64)
+    }
+
+    @Test
+    fun `preservePageStamps usa la pagina que trae el servidor`() {
+        val local = listOf(
+            stroke("a", 1L).copy(sourceWidth = 1028, sourceHeight = 1371)
+        )
+        val remote = listOf(
+            stroke("a", 1L).copy(sourceWidth = 660, sourceHeight = 880)
+        )
+
+        val result = MergeEngine.preservePageStamps(local, remote)
+
+        assertEquals(660, result.single().sourceWidth)
+        assertEquals(880, result.single().sourceHeight)
+    }
+
+    @Test
+    fun `preservePageStamps deja intactos los trazos nuevos del servidor`() {
+        val local = listOf(stroke("a", 1L).copy(sourceWidth = 1028, sourceHeight = 1371))
+        val newRemote = stroke("b", 2L)
+
+        val result = MergeEngine.preservePageStamps(local, listOf(newRemote))
+
+        assertEquals(0, result.single().sourceWidth)
+        assertEquals(0, result.single().sourceHeight)
+    }
+
+    @Test
+    fun `mergeHistory conserva la pagina local al abrir sin la pareja`() {
+        val stamped = stroke("a", 1L).copy(sourceWidth = 1028, sourceHeight = 1371)
+        val remote = MergeEngine.preservePageStamps(
+            listOf(stamped),
+            listOf(stroke("a", 1L))
+        )
+
+        val result = MergeEngine.mergeHistory(
+            local = listOf(stamped),
+            remote = remote,
+            pendingIds = emptySet(),
+            pendingDayResetMarkerId = null,
+            initialized = true
+        )
+
+        assertEquals(1028, result.strokes.single().sourceWidth)
+        assertEquals(1371, result.strokes.single().sourceHeight)
+    }
 }

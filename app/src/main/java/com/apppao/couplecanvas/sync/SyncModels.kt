@@ -26,7 +26,9 @@ data class SyncMessage(
     val viewport: ViewportRect? = null,
     val name: String? = null,
     val titleStyle: String? = null,
-    val subtitle: String? = null
+    val subtitle: String? = null,
+    val canvasWidth: Int? = null,
+    val canvasHeight: Int? = null
 )
 
 /**

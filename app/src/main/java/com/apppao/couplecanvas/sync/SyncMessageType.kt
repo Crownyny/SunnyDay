@@ -13,6 +13,10 @@ enum class SyncMessageType(val key: String) {
     Clear("clear"),
     Viewport("viewport"),
     Profile("profile"),
+    /** Tamaño de la página local, para reescalar trazos de pantallas distintas. */
+    Canvas("canvas"),
+    /** Saludo al conectar: el otro responde con perfil y página. */
+    Hello("hello"),
     Ping("ping");
 
     companion object {

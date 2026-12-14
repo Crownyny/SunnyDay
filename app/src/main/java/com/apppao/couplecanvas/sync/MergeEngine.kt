@@ -1,6 +1,7 @@
 package com.apppao.couplecanvas.sync
 
 import com.apppao.couplecanvas.model.Stroke
+import com.apppao.couplecanvas.model.hasSourcePage
 import com.apppao.couplecanvas.model.isDayMarker
 import java.time.LocalDate
 import java.time.ZoneId
@@ -165,6 +166,34 @@ object MergeEngine {
         }
 
         return MergeResult(strokes = (local + stroke).sortedWith(StrokeDrawOrder))
+    }
+
+    /**
+     * Conserva la marca de página local cuando el fetch trae el mismo trazo sin
+     * ella.
+     *
+     * El servidor guarda las coordenadas absolutas de los trazos antiguos. Si
+     * este teléfono ya las reescaló con la página anunciada por la pareja, un
+     * fetch posterior (por ejemplo, al abrir la app sin la pareja conectada)
+     * no debe reemplazarlas por la versión sin `sourceWidth`: eso haría
+     * reaparecer el recorte. Si el servidor ya trae su propia página, esa manda.
+     */
+    fun preservePageStamps(local: List<Stroke>, remote: List<Stroke>): List<Stroke> {
+        if (local.isEmpty() || remote.isEmpty()) return remote
+        val localById = local.associateBy { it.id }
+        return remote.map { remoteStroke ->
+            val localStroke = localById[remoteStroke.id]
+            if (localStroke != null && localStroke.hasSourcePage && !remoteStroke.hasSourcePage) {
+                // Solo se traslada la marca: el resto de campos del servidor
+                // (seq, imageUrl, puntos) sigue siendo la fuente de verdad.
+                remoteStroke.copy(
+                    sourceWidth = localStroke.sourceWidth,
+                    sourceHeight = localStroke.sourceHeight
+                )
+            } else {
+                remoteStroke
+            }
+        }
     }
 
     /**

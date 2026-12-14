@@ -29,7 +29,17 @@ data class Stroke(
     val imageOffsetY: Float = 0f,
     val dayKey: String? = null,
     /** Secuencia monotónica asignada por el servidor; 0 = aún sin asignar. */
-    val seq: Long = 0L
+    val seq: Long = 0L,
+    /**
+     * Tamaño del espacio de página en el que se dibujó el trazo, en píxeles.
+     *
+     * Cada teléfono dibuja sobre su propio tablero y las coordenadas absolutas
+     * no coinciden entre pantallas distintas. Con estas dimensiones el render
+     * reescala el trazo a la página local y conserva su posición relativa.
+     * `0` = trazo antiguo sin información (se asume la página del dibujo).
+     */
+    val sourceWidth: Int = 0,
+    val sourceHeight: Int = 0
 )
 
 @Serializable

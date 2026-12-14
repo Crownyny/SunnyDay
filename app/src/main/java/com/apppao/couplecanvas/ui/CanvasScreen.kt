@@ -371,11 +371,16 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
         }
     }
 
-    LaunchedEffect(drawing) {
-        val rendered = withContext(Dispatchers.Default) {
-            vm.renderContent(drawing)
+    LaunchedEffect(drawing, sourceWidth, sourceHeight) {
+        if (sourceWidth > 0 && sourceHeight > 0) {
+            renderedContent = withContext(Dispatchers.Default) {
+                vm.renderContent(
+                    drawing,
+                    pageWidth = sourceWidth,
+                    pageHeight = sourceHeight
+                )
+            }
         }
-        renderedContent = rendered
     }
 
     // Al entrar en colocación se oculta la barra y el tablero cambia de tamaño.

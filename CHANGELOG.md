@@ -2,6 +2,15 @@
 
 Historial de versiones de SunnyDay. El formato se inspira en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el versionado sigue las reglas de [`VERSIONAMIENTO.md`](VERSIONAMIENTO.md).
 
+## [0.16.1] — 2026-12-14 · versionCode 33
+
+### Corregido
+- **Parte del tablero desaparecía en el otro teléfono:** cada trazo se guardaba en píxeles del tablero del teléfono que dibujaba y el otro lo interpretaba contra su propio tamaño. Ahora el trazo lleva el tamaño de página en el que se dibujó y el render lo reescala; también se intercambia la página al reconectar para recolocar los trazos antiguos. Cubierto por `StrokePageSpaceTest`, `CanvasPageSyncTest` y `MergeEngineTest`.
+
+### Notas
+- Sin cambios de esquema: los campos nuevos son aditivos y los clientes antiguos los ignoran.
+- Compatible entre versiones: los trazos nuevos se ven bien con la versión nueva en ambos teléfonos; los antiguos se recolocan cuando ambos actualizan y coinciden en el canal.
+
 ## [0.16.0] — 2026-12-10 · versionCode 32
 
 ### Añadido

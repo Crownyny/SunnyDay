@@ -2,7 +2,7 @@
 
 App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo en tiempo real con tu pareja.
 
-## Estado actual (v0.16.0)
+## Estado actual (v0.16.1)
 
 - **Nombre SunnyDay** e **icono del sol** (Icon.png adaptativo).
 - **Título del inicio**: frases de la pareja que rotan, o una **cita única** con estilo editorial. La elección es **por persona** (lo que tú eliges lo ve la otra persona) y se gestiona en «Mensajes».
@@ -19,7 +19,7 @@ App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo
 - **Reinicio diario:** al cambiar el día se archiva el dibujo anterior y el lienzo empieza limpio. Cada teléfono archiva su copia antes de aceptar el reinicio del otro, así el historial no se pierde porque el otro teléfono reinicie primero.
 - **Historial de dibujos:** cuadrícula por día con visor y opción de guardar en galería. **Ahora se guarda en Supabase**, así que los dos teléfonos ven los mismos días y no se pierde si uno reinicia la sala.
 - **Segundo plano:** el servicio de conexión arranca activo por defecto, sobrevive al cerrar la tarea, se reinicia con el teléfono y un worker sube el historial cada 15 minutos aunque la app esté cerrada.
-- **Tablero consistente:** proporción fija 3:4 en todos los dispositivos.
+- **Tablero consistente:** proporción fija 3:4 en todos los dispositivos. Cada trazo guarda el tamaño de página en el que se dibujó y se reescala al tablero local, así que en un teléfono con pantalla distinta ya no se recorta parte del dibujo; al reconectar, la pareja intercambia su página para recolocar también los trazos antiguos.
 - **Mover todo el contenido:** arrastra para explorar también los trazos que quedaron fuera del tablero y pellizca para zoom **0,25×–5×** (acercar o alejar). Toca «Mover» otra vez para centrar.
 - **Gestos universales:** con **dos dedos** haces zoom y paneo del lienzo **en cualquier herramienta**; con un dedo dibujas. Al colocar un emoji/forma, un dedo **sobre el objeto** lo mueve y sobre **el fondo** mueve la vista; las esquinas redimensionan y la manilla **↻** gira.
 - **Encuadre de la pareja:** se muestra un rectángulo azul con la zona que está viendo la otra persona y un botón en la barra superior para **centrar tu vista en su encuadre**.

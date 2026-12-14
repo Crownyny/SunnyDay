@@ -34,6 +34,8 @@ import com.apppao.couplecanvas.model.clampedToDrawableArea
 import com.apppao.couplecanvas.model.isContent
 import com.apppao.couplecanvas.model.isDayMarker
 import com.apppao.couplecanvas.model.isTool
+import com.apppao.couplecanvas.model.widthInPageSpace
+import com.apppao.couplecanvas.model.withPeerPageIfLegacy
 import com.apppao.couplecanvas.service.KeepAliveService
 import com.apppao.couplecanvas.sync.MergeEngine
 import com.apppao.couplecanvas.sync.PendingRetryTracker
@@ -201,6 +203,14 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         if (roomCode != null) syncManager.sendProfile(myName, titleStyle.key, mySubtitle)
     }
 
+    /** Comparte el tamaño de página local para reescalar los trazos antiguos. */
+    fun syncCanvasSize() {
+        if (roomCode == null) return
+        val width = drawing.canvasWidth
+        val height = drawing.canvasHeight
+        if (width > 0 && height > 0) syncManager.sendCanvas(width, height)
+    }
+
     private fun scheduleProfileSync() {
         nameSyncJob?.cancel()
         nameSyncJob = viewModelScope.launch {
@@ -250,6 +260,10 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     /** Momento (ms) en que se recibió [peerViewport], para descartarlo si es viejo. */
     var peerViewportAt by mutableStateOf(0L)
         private set
+
+    /** Página en la que dibuja la pareja; 0 hasta que anuncia su tamaño. */
+    private var peerCanvasWidth = 0
+    private var peerCanvasHeight = 0
 
     var persistenceAvailable by mutableStateOf(true)
         private set
@@ -483,6 +497,16 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
+                override fun onRemoteCanvas(width: Int, height: Int) =
+                    applyRemoteCanvasSize(width, height)
+
+                override fun onRemoteHello() {
+                    // Los broadcasts son efímeros: al recibir el saludo, el
+                    // teléfono que ya estaba conectado reenvía perfil y página.
+                    syncMyName()
+                    syncCanvasSize()
+                }
+
                 override fun onStatus(status: SyncStatus) {
                     // Solo en la transición a conectado: cada heartbeat produce
                     // un reply y antes re-disparaba RPC de mensajes y broadcast
@@ -493,6 +517,8 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
                         loadMessages()
                         retryPendingStrokes()
                         syncMyName()
+                        syncCanvasSize()
+                        syncManager.sendHello()
                     }
                 }
             }
@@ -520,12 +546,25 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         // antes los trazos lejanos se perdían al re-renderizar.
         val pageWidth = if (drawing.canvasWidth > 0) drawing.canvasWidth else canvasWidth
         val pageHeight = if (drawing.canvasHeight > 0) drawing.canvasHeight else canvasHeight
-        val boundedStroke = stroke.clampedToDrawableArea(pageWidth, pageHeight)
+        // El ancho llega en píxeles de pantalla; se guarda en unidades de la
+        // página para que se vea igual de grueso en el otro tablero.
+        val pageStroke = stroke.copy(
+            width = widthInPageSpace(
+                width = stroke.width,
+                pageWidth = pageWidth,
+                pageHeight = pageHeight,
+                boardWidth = canvasWidth,
+                boardHeight = canvasHeight
+            )
+        )
+        val boundedStroke = pageStroke.clampedToDrawableArea(pageWidth, pageHeight)
 
         val identified = boundedStroke.copy(
             id = UUID.randomUUID().toString(),
             sender = peerId,
-            createdAt = System.currentTimeMillis()
+            createdAt = System.currentTimeMillis(),
+            sourceWidth = pageWidth,
+            sourceHeight = pageHeight
         )
         val today = LocalDate.now().toString()
         val markerDay = drawing.strokes.lastOrNull { it.isDayMarker }?.dayKey
@@ -551,6 +590,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         val hasSource = drawing.canvasWidth > 0 &&
             drawing.canvasHeight > 0 &&
             drawing.strokes.any { !it.isDayMarker }
+        val pageWasUnset = drawing.canvasWidth <= 0 || drawing.canvasHeight <= 0
 
         drawing = drawing.copy(
             strokes = drawing.strokes + stroke,
@@ -559,6 +599,11 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         )
         persist()
         sendLocalStroke(stroke)
+        // La pareja necesita saber el espacio de página para reescalar los
+        // trazos (sobre todo los antiguos, que no lo llevan en el trazo).
+        if (pageWasUnset && drawing.canvasWidth > 0 && drawing.canvasHeight > 0) {
+            syncCanvasSize()
+        }
     }
 
     fun undo() {
@@ -608,9 +653,11 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         roomCode = normalized.ifBlank { null }
         preferences.edit().putString("room_code", roomCode).apply()
         sync.load(roomCode)
-        // Al cambiar de sala, descarta el encuadre de la anterior.
+        // Al cambiar de sala, descarta el encuadre y la página de la anterior.
         peerViewport = null
         peerViewportAt = 0L
+        peerCanvasWidth = 0
+        peerCanvasHeight = 0
 
         val current = roomCode
         if (current != null) {
@@ -654,8 +701,12 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     fun render(drawing: Drawing, width: Int, height: Int) =
         repository.renderToBitmap(drawing, width, height)
 
-    fun renderContent(drawing: Drawing, maxDimension: Int = 4096) =
-        repository.renderContent(drawing, maxDimension)
+    fun renderContent(
+        drawing: Drawing,
+        maxDimension: Int = 4096,
+        pageWidth: Int = 0,
+        pageHeight: Int = 0
+    ) = repository.renderContent(drawing, maxDimension, pageWidth, pageHeight)
 
     fun renderForeground(drawing: Drawing, width: Int, height: Int) =
         repository.renderForegroundToBitmap(drawing, width, height)
@@ -1298,11 +1349,15 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
                         imageBase64 = base64,
                         imageScale = scale,
                         imageOffsetX = storedOffsetX,
-                        imageOffsetY = storedOffsetY
+                        imageOffsetY = storedOffsetY,
+                        sourceWidth = sourceWidth,
+                        sourceHeight = sourceHeight
                     )
                     // El id se marca pendiente en el mismo instante del commit
                     // local (no tras la subida a Storage): así un cierre de la
                     // app durante la subida no pierde la foto en el próximo fetch.
+                    val pageWasUnset =
+                        drawing.canvasWidth <= 0 || drawing.canvasHeight <= 0
                     val commit = commitPhotoLayer(
                         drawing = drawing,
                         layer = layer,
@@ -1313,6 +1368,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
                     drawing = commit.drawing
                     commit.pendingIds.forEach { sync.markPending(it) }
                     persist()
+                    if (pageWasUnset && drawing.canvasWidth > 0) syncCanvasSize()
                     PhotoLayerResult(commit.previousBackgroundIds, layer, bytes)
                 }.getOrNull()
             }
@@ -1577,9 +1633,32 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         canRedo = false
     }
 
+    /**
+     * Aprende la página de la pareja y marca con ella los trazos antiguos, que
+     * se guardaron antes de existir `sourceWidth`. Sin esto, el teléfono con un
+     * tablero distinto seguía interpretándolos a su tamaño y recortaba parte.
+     */
+    private fun applyRemoteCanvasSize(width: Int, height: Int) {
+        if (width <= 0 || height <= 0) return
+        peerCanvasWidth = width
+        peerCanvasHeight = height
+        val stamped = drawing.strokes.map {
+            it.withPeerPageIfLegacy(peerId, width, height)
+        }
+        if (stamped != drawing.strokes) {
+            drawing = drawing.copy(strokes = stamped)
+            persist()
+        }
+    }
+
+    private fun Stroke.withKnownPeerPage(): Stroke =
+        withPeerPageIfLegacy(peerId, peerCanvasWidth, peerCanvasHeight)
+
     private fun applyHistory(result: Result<List<Stroke>>) {
         historyLoaded = true
-        result.onSuccess { remote ->
+        result.onSuccess { remoteRaw ->
+            val remote = MergeEngine.preservePageStamps(drawing.strokes, remoteRaw)
+                .map { it.withKnownPeerPage() }
             // Antes de aceptar el estado remoto, guarda el dibujo de ayer si
             // este teléfono todavía lo tiene (el otro pudo reiniciar la sala).
             archivePastDay(drawing)
@@ -1619,7 +1698,8 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun applyRemoteStroke(stroke: Stroke) {
-        val merge = MergeEngine.mergeRemoteStroke(drawing.strokes, stroke, sync.deletedIds)
+        val incoming = stroke.withKnownPeerPage()
+        val merge = MergeEngine.mergeRemoteStroke(drawing.strokes, incoming, sync.deletedIds)
         if (merge.strokes == drawing.strokes) return
 
         merge.archiveStrokes?.let { old ->
@@ -1627,7 +1707,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
             // del receptor: en un cambio de día con relojes desfasados este
             // teléfono aún puede estar en el día anterior. Si el marcador local
             // estuviera corrupto, se usa el día entrante (válido).
-            val supersededDay = MergeEngine.archiveDayFor(old, stroke.dayKey)
+            val supersededDay = MergeEngine.archiveDayFor(old, incoming.dayKey)
             if (supersededDay != null) {
                 val snapshot = drawing.copy(strokes = old)
                 viewModelScope.launch { archiveSnapshot(supersededDay, snapshot) }

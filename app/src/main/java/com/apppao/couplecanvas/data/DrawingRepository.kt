@@ -24,6 +24,7 @@ import com.apppao.couplecanvas.model.isDayMarker
 import com.apppao.couplecanvas.model.isTool
 import com.apppao.couplecanvas.model.outline
 import com.apppao.couplecanvas.model.toolType
+import com.apppao.couplecanvas.model.withPageSpace
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.UUID
@@ -110,8 +111,11 @@ class DrawingRepository(private val context: Context) {
         val backgroundColor = backgroundColorOf(drawing)
         canvas.drawColor(backgroundColor)
 
-        val sourceWidth = if (drawing.canvasWidth > 0) drawing.canvasWidth else safeWidth
-        val sourceHeight = if (drawing.canvasHeight > 0) drawing.canvasHeight else safeHeight
+        // Página canónica 3:4 si el dibujo aún no tiene tamaño: el mapeo de
+        // trazos necesita una proporción estable, no la del bitmap de salida.
+        val sourceWidth = if (drawing.canvasWidth > 0) drawing.canvasWidth else 1080
+        val sourceHeight = if (drawing.canvasHeight > 0) drawing.canvasHeight else 1440
+        val strokes = drawing.strokes.map { it.withPageSpace(sourceWidth, sourceHeight) }
         val scale = minOf(
             safeWidth.toFloat() / sourceWidth,
             safeHeight.toFloat() / sourceHeight
@@ -129,11 +133,11 @@ class DrawingRepository(private val context: Context) {
         canvas.translate(offsetX, offsetY)
         canvas.scale(scale, scale)
 
-        drawing.strokes.lastOrNull { it.isTool(StrokeTool.Background) }?.let { background ->
+        strokes.lastOrNull { it.isTool(StrokeTool.Background) }?.let { background ->
             drawBackground(canvas, background, sourceWidth, sourceHeight)
         }
 
-        drawing.strokes
+        strokes
             .filter {
                 !it.isTool(StrokeTool.Background) &&
                     !it.isTool(StrokeTool.BackgroundColor) &&
@@ -214,10 +218,20 @@ class DrawingRepository(private val context: Context) {
      * fuera del tablero (por ejemplo, al dibujar con Mover/zoom). El tablero es
      * una ventana sobre este bitmap; al arrastrar se descubre lo que hay fuera.
      */
-    fun renderContent(drawing: Drawing, maxDimension: Int = 4096): RenderedContent {
-        val sourceWidth = if (drawing.canvasWidth > 0) drawing.canvasWidth else 1080
-        val sourceHeight = if (drawing.canvasHeight > 0) drawing.canvasHeight else 1440
-        val bounds = contentBounds(drawing, sourceWidth, sourceHeight)
+    fun renderContent(
+        drawing: Drawing,
+        maxDimension: Int = 4096,
+        pageWidth: Int = 0,
+        pageHeight: Int = 0
+    ): RenderedContent {
+        val sourceWidth = pageWidth.takeIf { it > 0 }
+            ?: drawing.canvasWidth.takeIf { it > 0 }
+            ?: 1080
+        val sourceHeight = pageHeight.takeIf { it > 0 }
+            ?: drawing.canvasHeight.takeIf { it > 0 }
+            ?: 1440
+        val strokes = drawing.strokes.map { it.withPageSpace(sourceWidth, sourceHeight) }
+        val bounds = contentBounds(strokes, sourceWidth, sourceHeight)
         val boundsWidth = bounds.width().coerceAtLeast(1f)
         val boundsHeight = bounds.height().coerceAtLeast(1f)
         val scale = min(1f, maxDimension / max(boundsWidth, boundsHeight))
@@ -239,11 +253,11 @@ class DrawingRepository(private val context: Context) {
         canvas.scale(scale, scale)
         canvas.translate(-bounds.left, -bounds.top)
 
-        drawing.strokes.lastOrNull { it.isTool(StrokeTool.Background) }?.let { background ->
+        strokes.lastOrNull { it.isTool(StrokeTool.Background) }?.let { background ->
             drawBackground(canvas, background, sourceWidth, sourceHeight)
         }
 
-        drawing.strokes
+        strokes
             .filter {
                 !it.isTool(StrokeTool.Background) &&
                     !it.isTool(StrokeTool.BackgroundColor) &&
@@ -291,8 +305,10 @@ class DrawingRepository(private val context: Context) {
         val bitmap = Bitmap.createBitmap(safeWidth, safeHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
 
-        val sourceWidth = if (drawing.canvasWidth > 0) drawing.canvasWidth else safeWidth
-        val sourceHeight = if (drawing.canvasHeight > 0) drawing.canvasHeight else safeHeight
+        // Misma página canónica 3:4 que renderToBitmap si aún no hay tamaño.
+        val sourceWidth = if (drawing.canvasWidth > 0) drawing.canvasWidth else 1080
+        val sourceHeight = if (drawing.canvasHeight > 0) drawing.canvasHeight else 1440
+        val strokes = drawing.strokes.map { it.withPageSpace(sourceWidth, sourceHeight) }
         val scale = min(
             safeWidth.toFloat() / sourceWidth.coerceAtLeast(1),
             safeHeight.toFloat() / sourceHeight.coerceAtLeast(1)
@@ -311,7 +327,7 @@ class DrawingRepository(private val context: Context) {
         canvas.translate(offsetX, offsetY)
         canvas.scale(scale, scale)
 
-        drawing.strokes
+        strokes
             .filter {
                 !it.isTool(StrokeTool.Background) &&
                     !it.isTool(StrokeTool.BackgroundColor) &&
@@ -331,7 +347,7 @@ class DrawingRepository(private val context: Context) {
     }
 
     private fun contentBounds(
-        drawing: Drawing,
+        strokes: List<Stroke>,
         sourceWidth: Int,
         sourceHeight: Int
     ): RectF {
@@ -340,7 +356,7 @@ class DrawingRepository(private val context: Context) {
         var right = sourceWidth.toFloat()
         var bottom = sourceHeight.toFloat()
 
-        drawing.strokes.forEach { stroke ->
+        strokes.forEach { stroke ->
             when (stroke.toolType) {
                 StrokeTool.Background, StrokeTool.Image -> {
                     val imageBounds = backgroundBounds(stroke, sourceWidth, sourceHeight)
