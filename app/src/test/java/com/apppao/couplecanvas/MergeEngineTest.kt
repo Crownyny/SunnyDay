@@ -275,12 +275,27 @@ class MergeEngineTest {
 
     @Test
     fun `mergeHistory no re-anade un trazo en deletedIds`() {
-        // El fetch devuelve un trazo que este teléfono deshizo/limpió: se ignora.
+        // El fetch devuelve un trazo que este teléfono deshizo/limpió: se ignora
+        // y se reporta para reenviar su borrado al servidor.
         val remote = listOf(stroke("a", 1L), stroke("b", 2L))
         val result = MergeEngine.mergeHistory(
             emptyList(), remote, emptySet(), null, true, deletedIds = setOf("a")
         )
         assertEquals(listOf("b"), ids(result.strokes))
+        assertEquals(listOf("a"), result.toDelete)
+    }
+
+    @Test
+    fun `mergeHistory reporta lapidas aunque todo el remoto este borrado`() {
+        // Regresión: un undo local que no llegó al servidor dejaba el trazo
+        // vivo en el otro teléfono porque, al quedar vacío el remoto filtrado,
+        // no se reenviaba el delete.
+        val remote = listOf(stroke("a", 1L))
+        val result = MergeEngine.mergeHistory(
+            emptyList(), remote, emptySet(), null, true, deletedIds = setOf("a")
+        )
+        assertTrue(result.strokes.isEmpty())
+        assertEquals(listOf("a"), result.toDelete)
     }
 
     @Test

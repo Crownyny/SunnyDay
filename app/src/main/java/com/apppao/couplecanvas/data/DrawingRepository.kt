@@ -28,7 +28,6 @@ import com.apppao.couplecanvas.model.withPageSpace
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.UUID
-import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
@@ -40,7 +39,12 @@ data class RenderedContent(
     val sourceLeft: Float,
     val sourceTop: Float,
     /** Píxeles de bitmap por unidad de coordenada del dibujo. */
-    val scale: Float
+    val scale: Float,
+    /**
+     * Color del fondo exterior al bitmap. Puede diferir del color de fondo
+     * base si un relleno alcanzó el borde (p. ej. al llenar el fondo).
+     */
+    val outerBackground: Int
 )
 
 const val DRAWING_JSON_FILE = "drawing.json"
@@ -148,9 +152,7 @@ class DrawingRepository(private val context: Context) {
                     stroke.isTool(StrokeTool.Fill) -> {
                         val point = stroke.points.firstOrNull()
                         if (point != null) {
-                            val targetX = (offsetX + point.x * scale).toInt()
-                            val targetY = (offsetY + point.y * scale).toInt()
-                            floodFill(bitmap, targetX, targetY, stroke.colorArgb.toInt(), 16)
+                            fillAt(bitmap, offsetX + point.x * scale, offsetY + point.y * scale, stroke.colorArgb.toInt())
                         }
                     }
 
@@ -184,7 +186,7 @@ class DrawingRepository(private val context: Context) {
         val rendered = renderContent(drawing, maxDimension = 2048)
         val output = Bitmap.createBitmap(safeWidth, safeHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
-        canvas.drawColor(backgroundColorOf(drawing))
+        canvas.drawColor(rendered.outerBackground)
 
         val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
         val (_, contain) = fitAllRects(
@@ -241,6 +243,7 @@ class DrawingRepository(private val context: Context) {
         val bitmap = Bitmap.createBitmap(bitmapWidth, bitmapHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val backgroundColor = backgroundColorOf(drawing)
+        var outerBackground = backgroundColor
         canvas.drawColor(backgroundColor)
 
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -268,12 +271,17 @@ class DrawingRepository(private val context: Context) {
                     stroke.isTool(StrokeTool.Fill) -> {
                         val point = stroke.points.firstOrNull()
                         if (point != null) {
-                            floodFill(
+                            val fillColor = stroke.colorArgb.toInt()
+                            val touchesBorder = fillAt(
                                 bitmap,
-                                ((point.x - bounds.left) * scale).roundToInt(),
-                                ((point.y - bounds.top) * scale).roundToInt(),
-                                stroke.colorArgb.toInt(),
-                                16
+                                (point.x - bounds.left) * scale,
+                                (point.y - bounds.top) * scale,
+                                fillColor
+                            )
+                            outerBackground = PixelFloodFill.outerBackgroundAfter(
+                                previous = outerBackground,
+                                fillColor = fillColor,
+                                touchesBorder = touchesBorder
                             )
                         }
                     }
@@ -291,7 +299,8 @@ class DrawingRepository(private val context: Context) {
             bitmap = bitmap,
             sourceLeft = bounds.left,
             sourceTop = bounds.top,
-            scale = scale
+            scale = scale,
+            outerBackground = outerBackground
         )
     }
 
@@ -444,81 +453,23 @@ class DrawingRepository(private val context: Context) {
         image.recycle()
     }
 
-    private fun floodFill(bitmap: Bitmap, startX: Int, startY: Int, color: Int, tolerance: Int) {
+    private fun fillAt(bitmap: Bitmap, sourceX: Float, sourceY: Float, color: Int): Boolean {
         val width = bitmap.width
         val height = bitmap.height
-        if (startX !in 0 until width || startY !in 0 until height) return
-
+        if (width <= 0 || height <= 0) return false
         val pixels = IntArray(width * height)
         bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
-        val start = startY * width + startX
-        val target = pixels[start]
-        if (target == color) return
-
-        val visited = BooleanArray(pixels.size)
-        val stack = IntArray(pixels.size)
-        var top = 0
-        stack[top++] = start
-        visited[start] = true
-
-        while (top > 0) {
-            val index = stack[--top]
-            val pixel = pixels[index]
-            if (!isClose(pixel, target, tolerance)) continue
-            pixels[index] = blend(color, pixels[index])
-
-            val x = index % width
-            val y = index / width
-
-            if (x > 0) {
-                val neighbor = index - 1
-                if (!visited[neighbor] && isClose(pixels[neighbor], target, tolerance)) {
-                    visited[neighbor] = true
-                    stack[top++] = neighbor
-                }
-            }
-            if (x < width - 1) {
-                val neighbor = index + 1
-                if (!visited[neighbor] && isClose(pixels[neighbor], target, tolerance)) {
-                    visited[neighbor] = true
-                    stack[top++] = neighbor
-                }
-            }
-            if (y > 0) {
-                val neighbor = index - width
-                if (!visited[neighbor] && isClose(pixels[neighbor], target, tolerance)) {
-                    visited[neighbor] = true
-                    stack[top++] = neighbor
-                }
-            }
-            if (y < height - 1) {
-                val neighbor = index + width
-                if (!visited[neighbor] && isClose(pixels[neighbor], target, tolerance)) {
-                    visited[neighbor] = true
-                    stack[top++] = neighbor
-                }
-            }
-        }
-
+        val touchesBorder = PixelFloodFill.fill(
+            pixels = pixels,
+            width = width,
+            height = height,
+            startX = sourceX.roundToInt(),
+            startY = sourceY.roundToInt(),
+            color = color,
+            tolerance = 16
+        )
         bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
-    }
-
-    private fun isClose(a: Int, b: Int, tolerance: Int): Boolean =
-        abs(Color.red(a) - Color.red(b)) <= tolerance &&
-            abs(Color.green(a) - Color.green(b)) <= tolerance &&
-            abs(Color.blue(a) - Color.blue(b)) <= tolerance &&
-            abs(Color.alpha(a) - Color.alpha(b)) <= tolerance
-
-    private fun blend(source: Int, destination: Int): Int {
-        val alpha = Color.alpha(source)
-        if (alpha == 255) return source
-        if (alpha == 0) return destination
-
-        val inverse = 255 - alpha
-        val red = (Color.red(source) * alpha + Color.red(destination) * inverse) / 255
-        val green = (Color.green(source) * alpha + Color.green(destination) * inverse) / 255
-        val blue = (Color.blue(source) * alpha + Color.blue(destination) * inverse) / 255
-        return Color.argb(255, red, green, blue)
+        return touchesBorder
     }
 
     private fun backgroundColorOf(drawing: Drawing): Int =

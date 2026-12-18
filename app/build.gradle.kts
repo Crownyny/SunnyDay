@@ -1,8 +1,32 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
+}
+
+val localProperties = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.isFile) file.inputStream().use { load(it) }
+}
+
+fun supabaseSetting(name: String): String =
+    (localProperties.getProperty(name)
+        ?: System.getenv(name)
+        ?: rootProject.findProperty(name)?.toString())
+        ?.trim()
+        .orEmpty()
+
+val supabaseUrl = supabaseSetting("SUPABASE_URL")
+val supabaseKey = supabaseSetting("SUPABASE_KEY")
+if (supabaseUrl.isBlank() || supabaseKey.isBlank()) {
+    throw GradleException(
+        "Faltan SUPABASE_URL y/o SUPABASE_KEY. Crea tu proyecto en Supabase, " +
+            "ejecuta supabase/schema.sql y añade ambas claves a local.properties " +
+            "(ver README → «Conecta tu propia base de datos»)."
+    )
 }
 
 android {
@@ -13,19 +37,11 @@ android {
         applicationId = "com.apppao.couplecanvas"
         minSdk = 26
         targetSdk = 35
-        versionCode = 34
-        versionName = "0.16.2"
+        versionCode = 35
+        versionName = "0.16.3"
 
-        buildConfigField(
-            "String",
-            "SUPABASE_URL",
-            "\"https://tu-proyecto.supabase.co\""
-        )
-        buildConfigField(
-            "String",
-            "SUPABASE_KEY",
-            "\"tu_publishable_key\""
-        )
+        buildConfigField("String", "SUPABASE_URL", "\"$supabaseUrl\"")
+        buildConfigField("String", "SUPABASE_KEY", "\"$supabaseKey\"")
     }
 
     buildTypes {

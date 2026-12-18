@@ -7,7 +7,6 @@ import com.apppao.couplecanvas.model.Stroke
 import com.apppao.couplecanvas.model.forSync
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -52,7 +51,6 @@ class SyncManager(
     private var api: SupabaseApi? = null
     private var realtime: SupabaseRealtime? = null
     private var room: String? = null
-    private var historyJob: Job? = null
 
     // Un solo escritor en orden: evita que un "limpiar" pise un trazo recién
     // escrito o que un trazo viejo llegue después del reinicio diario.
@@ -62,6 +60,14 @@ class SyncManager(
     // que llegue a 0 para no leer un estado anterior a un "clear"/"undo" y
     // "resucitar" trazos viejos.
     private val pendingWrites = AtomicInteger(0)
+
+    private val historyLoader = HistoryLoader(
+        scope = scope,
+        fetch = ::fetchHistory,
+        onResult = { result ->
+            main.post { listener.onHistory(result) }
+        }
+    )
 
     private fun enqueue(request: WriteRequest) {
         pendingWrites.incrementAndGet()
@@ -87,10 +93,19 @@ class SyncManager(
                         }
 
                         is WriteRequest.Delete -> {
-                            runCatching { request.api.deleteStroke(request.id) }
-                                .onFailure {
-                                    Log.w("PaoSync", "No se pudo borrar el trazo", it)
-                                }
+                            for (attempt in 1..3) {
+                                val ok = runCatching { request.api.deleteStroke(request.id) }
+                                    .onFailure {
+                                        Log.w(
+                                            "PaoSync",
+                                            "No se pudo borrar el trazo (intento $attempt)",
+                                            it
+                                        )
+                                    }
+                                    .isSuccess
+                                if (ok) break
+                                if (attempt < 3) delay(1_000L * attempt)
+                            }
                         }
 
                         is WriteRequest.Clear -> {
@@ -152,6 +167,8 @@ class SyncManager(
         val newApi = SupabaseApi(projectUrl, apiKey, normalized)
         api = newApi
 
+        var wasConnected = false
+        var lostConnection = false
         realtime = SupabaseRealtime(
             projectUrl = projectUrl,
             apiKey = apiKey,
@@ -159,27 +176,40 @@ class SyncManager(
             peerId = peerId,
             onMessage = ::handleMessage,
             onStatus = { status ->
+                if (status == SyncStatus.Connected) {
+                    if (lostConnection) {
+                        // Tras un corte del WebSocket pueden faltar trazos
+                        // emitidos mientras estaba caído: se re-descarga el
+                        // estado al recuperar el canal.
+                        lostConnection = false
+                        historyLoader.load()
+                    }
+                    wasConnected = true
+                } else if (status == SyncStatus.Disconnected && wasConnected) {
+                    lostConnection = true
+                }
                 main.post { listener.onStatus(status) }
             }
         ).also { it.connect() }
 
-        historyJob = scope.launch(Dispatchers.IO) {
-            // Espera a que se procesen las escrituras pendientes (p. ej. un
-            // "clear") antes de leer. Si no, el fetch puede devolver el estado
-            // anterior y "resucitar" el lienzo viejo.
-            var waited = 0L
-            while (pendingWrites.get() > 0 && waited < 5_000) {
-                delay(50)
-                waited += 50
-            }
-            val result = runCatching { newApi.fetchStrokesSeq() }
-            main.post { listener.onHistory(result) }
+        historyLoader.load()
+    }
+
+    private suspend fun fetchHistory(): List<Stroke> {
+        // Espera a que se procesen las escrituras pendientes (p. ej. un
+        // "clear") antes de leer. Si no, el fetch puede devolver el estado
+        // anterior y "resucitar" el lienzo viejo.
+        var waited = 0L
+        while (pendingWrites.get() > 0 && waited < 5_000) {
+            delay(50)
+            waited += 50
         }
+        val current = api ?: error("Sala desconectada")
+        return current.fetchStrokesSeq()
     }
 
     fun disconnect() {
-        historyJob?.cancel()
-        historyJob = null
+        historyLoader.cancel()
         realtime?.disconnect()
         realtime = null
         api = null
@@ -204,6 +234,11 @@ class SyncManager(
 
     fun sendUndo(strokeId: String) {
         realtime?.send(SyncMessage(type = SyncMessageType.Undo.key, strokeId = strokeId))
+        persistDelete(strokeId)
+    }
+
+    /** Marca el borrado en el servidor sin re-broadcast (p. ej. lápida local pendiente). */
+    fun persistDelete(strokeId: String) {
         val current = api ?: return
         enqueue(WriteRequest.Delete(current, strokeId))
     }
@@ -265,8 +300,7 @@ class SyncManager(
 
     fun reconnectNow() {
         val current = room ?: return
-        historyJob?.cancel()
-        historyJob = null
+        historyLoader.cancel()
         realtime?.disconnect()
         realtime = null
         api = null

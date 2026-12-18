@@ -34,6 +34,7 @@ import com.apppao.couplecanvas.model.clampedToDrawableArea
 import com.apppao.couplecanvas.model.isContent
 import com.apppao.couplecanvas.model.isDayMarker
 import com.apppao.couplecanvas.model.isTool
+import com.apppao.couplecanvas.model.pageSizeForNewStroke
 import com.apppao.couplecanvas.model.widthInPageSpace
 import com.apppao.couplecanvas.model.withPeerPageIfLegacy
 import com.apppao.couplecanvas.service.KeepAliveService
@@ -249,6 +250,15 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         private set
 
     var roomCode by mutableStateOf(preferences.getString("room_code", null))
+        private set
+
+    /**
+     * `true` cuando el estado remoto de la sala ya se descargó al menos una
+     * vez (o no hay sala). Mientras es `false` el lienzo bloquea el dibujo:
+     * antes se podía dibujar sobre un lienzo aparentemente vacío y luego
+     * aparecía encima el dibujo de la pareja.
+     */
+    var historyReady by mutableStateOf(roomCode.isNullOrBlank())
         private set
 
     var syncStatus by mutableStateOf(SyncStatus.Disconnected)
@@ -545,8 +555,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         // Todo lo visible en el tablero se puede dibujar. Los puntos que se
         // salgan del área renderizable se pegan al borde (no se descartan):
         // antes los trazos lejanos se perdían al re-renderizar.
-        val pageWidth = if (drawing.canvasWidth > 0) drawing.canvasWidth else canvasWidth
-        val pageHeight = if (drawing.canvasHeight > 0) drawing.canvasHeight else canvasHeight
+        val (pageWidth, pageHeight) = drawing.pageSizeForNewStroke(canvasWidth, canvasHeight)
         // El ancho llega en píxeles de pantalla; se guarda en unidades de la
         // página para que se vea igual de grueso en el otro tablero.
         val pageStroke = stroke.copy(
@@ -590,15 +599,13 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
         canvasHeight: Int
     ) {
         clearRedo()
-        val hasSource = drawing.canvasWidth > 0 &&
-            drawing.canvasHeight > 0 &&
-            drawing.strokes.any { !it.isDayMarker }
         val pageWasUnset = drawing.canvasWidth <= 0 || drawing.canvasHeight <= 0
+        val (pageWidth, pageHeight) = drawing.pageSizeForNewStroke(canvasWidth, canvasHeight)
 
         drawing = drawing.copy(
             strokes = drawing.strokes + stroke,
-            canvasWidth = if (hasSource) drawing.canvasWidth else canvasWidth,
-            canvasHeight = if (hasSource) drawing.canvasHeight else canvasHeight
+            canvasWidth = pageWidth,
+            canvasHeight = pageHeight
         )
         persist()
         sendLocalStroke(stroke)
@@ -654,6 +661,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     fun connectRoom(code: String) {
         val normalized = code.trim().uppercase().take(8)
         roomCode = normalized.ifBlank { null }
+        historyReady = roomCode == null
         preferences.edit().putString("room_code", roomCode).apply()
         sync.load(roomCode)
         // Al cambiar de sala, descarta el encuadre y la página de la anterior.
@@ -1700,6 +1708,7 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
     private fun applyHistory(result: Result<List<Stroke>>) {
         historyLoaded = true
         result.onSuccess { remoteRaw ->
+            historyReady = true
             val remote = MergeEngine.preservePageStamps(drawing.strokes, remoteRaw)
                 .map { it.withKnownPeerPage() }
             // Antes de aceptar el estado remoto, guarda el dibujo de ayer si
@@ -1748,6 +1757,10 @@ class PaoViewModel(application: Application) : AndroidViewModel(application) {
                 if (marker.dayKey == currentRoomDay()) sendStartDay(marker)
             }
             merge.toSend.forEach { sendLocalStroke(it) }
+            // Lápidas locales cuyo delete no llegó al servidor (p. ej. un
+            // write cancellado al cerrar la app): se reenvían para que el
+            // trazo borrado no quede vivo en el otro teléfono.
+            merge.toDelete.forEach { syncManager.persistDelete(it) }
             ensureImagesDownloaded()
         }.onFailure {
             persistenceAvailable = false

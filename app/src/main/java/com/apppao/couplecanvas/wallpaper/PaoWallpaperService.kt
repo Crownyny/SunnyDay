@@ -28,6 +28,7 @@ class PaoWallpaperService : WallpaperService() {
 
         private var bitmap: Bitmap? = null
         private var contentBitmap: Bitmap? = null
+        private var contentBackground: Int? = null
         private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
         private val receiver = object : BroadcastReceiver() {
@@ -79,10 +80,14 @@ class PaoWallpaperService : WallpaperService() {
             bitmap?.recycle()
             bitmap = latestDrawingBitmap(this@PaoWallpaperService)
             contentBitmap?.recycle()
-            contentBitmap = runCatching {
+            contentBitmap = null
+            contentBackground = null
+            runCatching {
                 val repository = DrawingRepository(this@PaoWallpaperService)
-                repository.renderContent(repository.load(), maxDimension = 2048).bitmap
-            }.getOrNull()
+                val rendered = repository.renderContent(repository.load(), maxDimension = 2048)
+                contentBackground = rendered.outerBackground
+                contentBitmap = rendered.bitmap
+            }
         }
 
         private fun draw() {
@@ -96,8 +101,8 @@ class PaoWallpaperService : WallpaperService() {
                 val source = contentBitmap ?: bitmap ?: return
                 val safe = WallpaperCrop.load(this@PaoWallpaperService)?.safe()
                     ?: WallpaperCrop()
-                val backgroundColor = runCatching { source.getPixel(0, 0) }
-                    .getOrDefault(Color.WHITE)
+                val backgroundColor = contentBackground
+                    ?: runCatching { source.getPixel(0, 0) }.getOrDefault(Color.WHITE)
                 surfaceCanvas.drawColor(backgroundColor)
 
                 val (_, contain) = fitAllRects(

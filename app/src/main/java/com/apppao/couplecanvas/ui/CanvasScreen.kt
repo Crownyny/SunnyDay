@@ -55,6 +55,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Opacity
 import androidx.compose.material.icons.filled.PanTool
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -296,6 +297,11 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
         ?.let { Color(it.toInt()) }
         ?: Color.White
     val hasPhoto = drawing.strokes.any { it.isTool(StrokeTool.Background) }
+    var allowOfflineDrawing by remember { mutableStateOf(false) }
+    val historyReady = vm.roomCode == null || vm.historyReady ||
+        (allowOfflineDrawing && !vm.persistenceAvailable)
+
+    LaunchedEffect(vm.roomCode) { allowOfflineDrawing = false }
 
     val sourceWidth = if (drawing.canvasWidth > 0) drawing.canvasWidth else canvasSize.width
     val sourceHeight = if (drawing.canvasHeight > 0) drawing.canvasHeight else canvasSize.height
@@ -841,7 +847,16 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                     .background(backgroundColor)
                     .border(1.dp, CanvasPageBorder, pageShape)
                     .onSizeChanged { canvasSize = it }
-                    .pointerInput(isPlacingPhoto, tool, pendingShape != null, color, brushWidth, opacity) {
+                    .pointerInput(
+                        isPlacingPhoto,
+                        tool,
+                        pendingShape != null,
+                        color,
+                        brushWidth,
+                        opacity,
+                        historyReady
+                    ) {
+                        if (!historyReady) return@pointerInput
                         if (isPlacingPhoto) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
@@ -1151,7 +1166,9 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                     }
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                drawRect(backgroundColor)
+                val outerBackground = renderedContent?.outerBackground?.let { Color(it) }
+                    ?: backgroundColor
+                drawRect(outerBackground)
                 val photo = pendingPhotoImage
                 if (isPlacingPhoto && photo != null && photoAsBackground) {
                     val fit = min(
@@ -1515,6 +1532,34 @@ fun CanvasScreen(vm: PaoViewModel, onBack: () -> Unit) {
                         .border(1.5.dp, selectionColor, CircleShape)
                         .padding(4.dp)
                 )
+            }
+            if (!historyReady) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clip(pageShape)
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator()
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = if (!vm.persistenceAvailable) {
+                                "Sin conexión · reintentando…"
+                            } else {
+                                "Cargando el dibujo de la pareja…"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (!vm.persistenceAvailable) {
+                            TextButton(onClick = { allowOfflineDrawing = true }) {
+                                Text("Dibujar sin conexión")
+                            }
+                        }
+                    }
+                }
             }
         }
         }

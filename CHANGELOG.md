@@ -2,6 +2,17 @@
 
 Historial de versiones de SunnyDay. El formato se inspira en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el versionado sigue las reglas de [`VERSIONAMIENTO.md`](VERSIONAMIENTO.md).
 
+## [0.16.3] — 2026-12-15 · versionCode 35
+
+### Corregido
+- **El dibujo de la pareja no aparecía al abrir la app:** el historial se pedía una sola vez al conectar y, si la red no estaba lista, el lienzo quedaba vacío. Ahora se reintenta con espera creciente, se vuelve a descargar tras un corte del WebSocket y el lienzo muestra «Cargando» y bloquea el dibujo hasta tener el estado remoto, para no dibujar encima de lo que no se había cargado. Cubierto por `HistoryLoaderTest`.
+- **Bote de pintura en el fondo:** el relleno se hacía solo dentro del bitmap del contenido y fallaba en los bordes por redondeo; además, al rellenar el fondo, el margen visible alrededor quedaba con el color anterior. Ahora el relleno se pega al borde si hace falta y el color del fondo exterior se extiende a todo el área visible (también en inicio y fondo de pantalla). Cubierto por `FloodFillTest`.
+- **Lápidas de undo que no llegaban al servidor:** si el borrado fallaba o se cortaba la app, el trazo seguía vivo en la pareja; ahora los deletes se reintentan y las lápidas locales pendientes se reenvían al cargar el historial. Cubierto por `MergeEngineTest`.
+- **Primer trazo tras el reinicio diario:** conservaba la página del dibujo en vez de mezclar la página vieja del trazo con la del tablero. Cubierto por `StrokePageSpaceTest`.
+
+### Cambiado
+- **Credenciales de Supabase fuera del repositorio:** la URL y la publishable key se leen desde `local.properties` (o variables de entorno) en tiempo de compilación; el build se detiene con un mensaje claro si faltan. El repositorio no incluye credenciales y cada persona conecta su propia base de datos (ver README).
+
 ## [0.16.2] — 2026-12-14 · versionCode 34
 
 ### Corregido

@@ -1,162 +1,185 @@
-# SunnyDay — lienzo de pareja
+<div align="center">
 
-App Android nativa (Kotlin + Jetpack Compose) para dibujar y compartir un lienzo en tiempo real con tu pareja.
+<img src="Icon.png" width="132" alt="Icono de SunnyDay: un sol sonriente" />
 
-## Estado actual (v0.16.2)
+# Sunny Day
 
-- **Nombre SunnyDay** e **icono del sol** (Icon.png adaptativo).
-- **Título del inicio**: frases de la pareja que rotan, o una **cita única** con estilo editorial. La elección es **por persona** (lo que tú eliges lo ve la otra persona) y se gestiona en «Mensajes».
-- **Vista previa del inicio:** puedes arrastrarla y pellizcar para acercar/alejar sin entrar a dibujar; toca el aviso «Toca aquí para centrar» para volver al centro.
-- **Interfaz de dibujo compacta**: barra superior fina + dos filas de herramientas con iconos (sin panel apilado).
-- **Herramientas**: Dibujar (con 6 pinceles), Formas (11 formas), Emoji (por categorías), Rellenar, Borrar, Mover y Pipeta.
-- **Pinceles**: bolígrafo, lápiz, marcador, resaltador, punteado y neón; se aplican al trazo libre y al borde de las formas.
-- **Formas geométricas**: línea, rectángulo, rectángulo redondeado, círculo, triángulo, rombo, flecha, polígono, estrella, corazón y media luna; con relleno/contorno, lados/puntas ajustables, rotación y redimensionado por esquinas antes de fijarlas.
-- **Emojis**: se colocan como stickers editables (mover, redimensionar y girar) desde un selector con categorías.
-- **Selector de color completo**: cuadrado saturación/brillo, barra de tono, paleta, colores recientes y hex.
-- **Opacidad** ajustable (10–100 %).
-- **Color de fondo del lienzo** (6 tonos suaves).
-- **Cargar una foto**: como **fondo** (se ve el dibujo encima mientras la colocas) o como **imagen encima del dibujo**. Se puede **arrastrar y pellizcar** antes de confirmar; se sincroniza y la imagen superior se puede deshacer.
-- **Reinicio diario global:** el día de la sala cambia a las **00:00 de Colombia** (`America/Bogota`) para los dos teléfonos, sin importar en qué país esté cada uno. Al cambiar se archiva el dibujo anterior y el lienzo empieza limpio. Si un teléfono estaba desconectado, al volver conserva y reenvía lo que dibujó después del corte; el servidor solo cierra lo anterior al corte y no permite reinicios hacia atrás.
-- **Historial de dibujos:** cuadrícula por día con visor y opción de guardar en galería. **Ahora se guarda en Supabase**, así que los dos teléfonos ven los mismos días y no se pierde si uno reinicia la sala.
-- **Segundo plano:** el servicio de conexión arranca activo por defecto, sobrevive al cerrar la tarea, se reinicia con el teléfono y un worker sube el historial cada 15 minutos aunque la app esté cerrada.
-- **Tablero consistente:** proporción fija 3:4 en todos los dispositivos. Cada trazo guarda el tamaño de página en el que se dibujó y se reescala al tablero local, así que en un teléfono con pantalla distinta ya no se recorta parte del dibujo; al reconectar, la pareja intercambia su página para recolocar también los trazos antiguos.
-- **Mover todo el contenido:** arrastra para explorar también los trazos que quedaron fuera del tablero y pellizca para zoom **0,25×–5×** (acercar o alejar). Toca «Mover» otra vez para centrar.
-- **Gestos universales:** con **dos dedos** haces zoom y paneo del lienzo **en cualquier herramienta**; con un dedo dibujas. Al colocar un emoji/forma, un dedo **sobre el objeto** lo mueve y sobre **el fondo** mueve la vista; las esquinas redimensionan y la manilla **↻** gira.
-- **Encuadre de la pareja:** se muestra un rectángulo azul con la zona que está viendo la otra persona y un botón en la barra superior para **centrar tu vista en su encuadre**.
-- **Colocación centrada:** el emoji/forma aparece centrado en el área visible, sin resetear el zoom ni el paneo.
-- **Recorte del fondo nítido:** vista previa a alta resolución con rejilla de regla de tercios.
-- **Fondo ajustable:** modo **«Dibujo completo»** (todo el contenido, como la vista del inicio) con zoom y desplazamiento libre; se aplica a inicio, bloqueo o ambos.
-- **Nombres editables:** cada uno cambia solo su nombre (por defecto «Juli» y «Pao») en «Pareja»; la identidad se asigna sola y el nombre se sincroniza. Cada uno edita y borra solo sus mensajes; el servidor también lo comprueba.
-- **Grosor ajustable** con deslizador (2–40 dp).
-- **Deshacer y rehacer**.
-- **Guardar el dibujo actual en la galería** (Pictures/SunnyDay).
-- **Exportar time-lapse:** convierte el dibujo (actual o de un día del historial) en un vídeo MP4 que reproduce los trazos en orden cronológico y lo guarda en Películas/SunnyDay.
-- Guardado local automático del dibujo (JSON + PNG).
-- **Reinicio diario atómico:** `pao_start_day` limpia la sala solo una vez por día; si el otro teléfono ya inició el día, no borra lo que se acaba de escribir. Los trazos dibujados después de medianoche se conservan.
-- **Sincronización en tiempo real** por salas (Supabase Realtime Broadcast). Los trazos se guardan en una cola ordenada y, si falla la red, se reintentan: no se descartan al reconectar. El cambio de día conserva lo dibujado después de medianoche.
-- **Convergencia estable:** el orden de dibujo lo fija una secuencia del servidor (`seq`) y el borrado es durable (lápidas). Las fotos se guardan en **Supabase Storage** y solo viaja su URL, sin re-descargarse en cada conexión.
-- **Historial en la nube** de los trazos por sala (Supabase REST + Postgres).
-- **Fondo de pantalla con destino**: inicio, bloqueo o ambas.
-- **Fondo automático** (~1 s tras cada cambio) o **fondo animado en tiempo real** que respeta el recorte elegido.
-- Widget de inicio con el último dibujo (se refresca al guardar y cada ~15 min).
+**Un lienzo privado para dos, en tiempo real.**
 
-## Versionamiento
+Dibujen juntos aunque estén a kilómetros, déjense mensajes que se quedan y conviertan cada día en un recuerdo que pueden enmarcar.
 
-Las versiones siguen **SemVer adaptado** (`MAJOR.MINOR.PATCH`) y cada release se etiqueta en git como `vX.Y.Z`. Las reglas completas (cuándo subir MINOR/PATCH, uso de `versionCode`, convención de commits, naming del APK y compatibilidad de datos/sincronización) están en [`VERSIONAMIENTO.md`](VERSIONAMIENTO.md); el historial por versión está en [`CHANGELOG.md`](CHANGELOG.md).
+[![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?logo=kotlin&logoColor=white&style=flat-square)](https://kotlinlang.org/)
+[![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-4285F4?logo=jetpackcompose&logoColor=white&style=flat-square)](https://developer.android.com/jetpack/compose)
+[![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white&style=flat-square)](#-compilar-y-ejecutar)
+[![Supabase](https://img.shields.io/badge/Supabase-tu%20propia%20base-3FCF8E?logo=supabase&logoColor=white&style=flat-square)](#-conecta-tu-propia-base-de-datos)
+[![Versión](https://img.shields.io/badge/versi%C3%B3n-0.16.3-E85D8B?style=flat-square)](CHANGELOG.md)
 
-Versión actual: **0.16.0** (versionCode 32).
+</div>
 
-## Configuración de Supabase (una sola vez)
+> [!IMPORTANT]
+> **Esta app necesita tu propia base de datos para funcionar.** El repositorio no incluye credenciales ni una instancia compartida de Supabase. Sigue la guía [Conecta tu propia base de datos](#-conecta-tu-propia-base-de-datos): crear tu proyecto gratuito y ejecutar el SQL toma unos minutos.
 
-1. Entra en el proyecto de Supabase y abre **SQL Editor → New query**.
-2. Pega el contenido de [`supabase/schema.sql`](supabase/schema.sql) y pulsa **Run**.
-3. Listo. La app ya puede guardar y recuperar los trazos de cada sala.
+## ✨ Qué es Sunny Day
 
-El esquema crea la tabla `pao_strokes` con RLS activado y sin políticas directas: el cliente solo accede mediante las funciones `pao_get_strokes`, `pao_add_stroke`, `pao_delete_stroke` y `pao_clear_room`.
+Sunny Day es una app Android nativa para compartir un lienzo de dibujo con tu pareja en tiempo real. Lo que uno dibuja aparece en el teléfono del otro mientras lo está haciendo; al final del día el dibujo se archiva en el historial compartido y la sala empieza limpia a la medianoche de Colombia (`America/Bogota`), sin importar en qué país esté cada persona.
 
-También crea `pao_messages` para los mensajes de título compartidos. Las funciones de editar y borrar exigen `p_author`, así que la base solo modifica el mensaje del autor que lo pide.
+Nació como un regalo para dos y está construida para sentirse cercana, bonita y estable: sincronización en tiempo real, historial en la nube, fondos de pantalla personalizados, widget y pequeños detalles para demostrarse cariño todos los días.
 
-Y crea `pao_history` para el historial diario compartido: guarda los trazos de cada día (`pao_get_history` / `pao_save_history`) y una lista ligera de días (`pao_get_history_days`). Al abrir el historial, cada teléfono sube los días que solo tenga en local y descarga los del otro.
+## 📸 Capturas
 
-Si ya ejecutaste una versión anterior del esquema, vuelve a ejecutar el archivo completo: es idempotente, elimina las firmas antiguas y termina con `notify pgrst, 'reload schema'` para que el cambio surta efecto de inmediato.
+<p align="center">
+  <img src="docs/screenshots/inicio.jpg" width="280" alt="Pantalla de inicio de Sunny Day" />
+</p>
 
-## Historial en la nube
+<p align="center"><em>Inicio: la cita de la pareja, el último dibujo compartido y el estado de la sala. El código de sala está ocultado por privacidad.</em></p>
 
-- El historial se guarda en Supabase por sala; los dos teléfonos ven los mismos días.
-- Si un teléfono reinicia la sala primero, el otro archiva su copia local antes de aceptar el reinicio.
-- Un worker cada 15 minutos sube el historial pendiente aunque la app esté cerrada.
-- Los historiales antiguos que solo tengan PNG se suben como imagen para poder recuperarlos en el otro teléfono.
+### Dibujos hechos a cuatro manos
 
-## Mensajes e identidad
+<p align="center">Estas son capturas reales de dibujos creados desde el lienzo compartido y vistos con la herramienta <strong>Mover</strong>.</p>
 
-1. En **Pareja → ¿Quién eres?** cada teléfono elige **Julio** o **Pao**.
-2. En **Mensajes** solo aparecen los mensajes propios: cada uno escribe, edita y borra los suyos. Los de la otra persona se ven en el inicio, no en la pantalla de edición.
-3. El inicio muestra únicamente los mensajes de la otra persona. Si aún no hay ninguno, aparece «Te amuu <3».
-4. El teléfono del dueño se reconoce solo; el de Pao también en cuanto tenga algún mensaje suyo en la sala. Si no, basta con elegir **Pao** una vez.
+<table align="center">
+  <tr>
+    <td align="center"><img src="docs/screenshots/dibujo-will-u-kiss-me.jpg" width="225" alt="Dibujo con el mensaje Will u kiss me, corazón y emoji de beso" /><br/><sub><b>Will u kiss me</b></sub></td>
+    <td align="center"><img src="docs/screenshots/dibujo-i-love-your-bright.jpg" width="225" alt="Dibujo con el mensaje I love your bright, estrella y corazón amarillo" /><br/><sub><b>I love your bright</b></sub></td>
+    <td align="center"><img src="docs/screenshots/dibujo-i-love-u.jpg" width="225" alt="Dibujo con el mensaje I love u y un corazón grande rosa" /><br/><sub><b>I love u</b></sub></td>
+  </tr>
+</table>
 
-## Mover y recortar
+## 🎨 Lo que puede hacer
 
-- **Mover** no mueve una foto plana: renderiza todo el contenido del dibujo, incluidos los trazos que quedaron fuera del tablero 3:4. Arrastra para descubrirlos y pellizca para acercarte.
-- **Fondo → Mover y recortar** muestra el dibujo completo con un recuadro fijo de la proporción de la pantalla. **Arrastra el dibujo** para moverlo bajo el recuadro y **pellizca o usa el deslizador «Tablero»** para acercarlo o alejarlo (100–600 %). El recuadro rosa marca siempre la zona que quedará de fondo. Elige inicio, bloqueo o ambos; el recorte se guarda para el fondo automático y el animado.
-- Para el **fondo animado**: ajusta el recorte y pulsa **«Usar este recorte en el fondo animado»**. El servicio usa la proporción real de la pantalla aunque la superficie del fondo animado sea más ancha o cuadrada.
+### Dibujar sin soltar el teléfono
 
-## Cómo usar la sincronización
+- **Lienzo 3:4 compartido** en todos los dispositivos, con pinceles, formas, emojis y fotos.
+- **Seis pinceles**: bolígrafo, lápiz, marcador, resaltador, punteado y neón; grosor ajustable de 2 a 40 dp y opacidad del 10 % al 100 %.
+- **Once formas geométricas**: línea, rectángulo, rectángulo redondeado, círculo, triángulo, rombo, flecha, polígono, estrella, corazón y luna; con contorno o relleno, lados/puntas, rotación y redimensionado por esquinas.
+- **Emojis como stickers**: se colocan como objetos editables (mover, redimensionar y girar) desde un selector con categorías.
+- **Selector de color completo**: cuadrado de saturación/brillo, barra de tono, paleta, colores recientes y hexadecimal.
+- **Relleno, borrador, mover, pipeta, deshacer y rehacer**; fondos de lienzo en seis tonos suaves.
+- **Fotos**: como fondo o como imagen encima del dibujo, con arrastre y pellizco antes de confirmar.
+- **Gestos universales**: dos dedos para pellizcar y mover la vista en cualquier herramienta (`0,25×–5×`); un dedo dibuja.
 
-1. En los dos teléfonos: **Conectar** → escribe el mismo código de 8 caracteres → **Conectar**.
-2. El indicador debe ponerse verde (**En vivo**).
-3. Lo que dibuje uno aparece en el otro; deshacer y limpiar también se sincronizan.
-4. Si uno entra más tarde, recibe el historial guardado de la sala.
+### Cercanía en tiempo real
 
-El código de sala es el secreto compartido: usa uno generado por la app (8 caracteres aleatorios) y no lo publiques.
+- **Salas privadas con código de 8 caracteres**: los dos teléfonos escriben el mismo código y el lienzo se vuelve a unir al instante.
+- **Sincronización robusta**: los trazos se guardan en una cola ordenada y se reintentan si falla la red; el orden definitivo lo asigna el servidor (`seq`) y los borrados usan lápidas durables, así nada «resucita» al reconectar.
+- **Historial en la nube**: cada día se archiva y se sincroniza en Supabase; los dos teléfonos ven los mismos días aunque uno reinstale la app.
+- **Encuadre de la pareja**: un rectángulo azul muestra la zona que está mirando la otra persona y un botón permite centrar tu vista en su encuadre.
+- **Mensajes y citas por persona**: cada uno edita su nombre, su cita editorial y su subtítulo; lo que eliges lo ve tu pareja en el inicio.
+- **Servicio en segundo plano**: la conexión sigue viva al salir de la app, se reinicia con el teléfono y un worker sincroniza el historial aunque la app esté cerrada.
 
-## Compilar
+### Recuerdos y personalización
 
-Requisitos: JDK 17 o 21, Android SDK (platform 35, build-tools 35) y Gradle 8.11+.
+- **Reinicio diario global** a las 00:00 de Colombia (`America/Bogota`) para ambos teléfonos; lo dibujado después de medianoche se conserva.
+- **Historial de dibujos** en cuadrícula diaria, con visor y opción de guardar en la galería.
+- **Time-lapse**: convierte el dibujo actual o un día del historial en un vídeo MP4 que reproduce los trazos en orden cronológico y lo guarda en `Películas/SunnyDay`.
+- **Guardar en galería** el dibujo actual como PNG en `Pictures/SunnyDay`.
+- **Widget de inicio** con el último dibujo.
+- **Fondo de pantalla** estático o animado en tiempo real, con destino inicio, bloqueo o ambos; recorte con zoom, paneo y rejilla de tercios.
 
-> Importante: JDK 25 o 27 **no** funcionan con el Kotlin DSL de Gradle 8.11 (falla con `JavaVersion.parse`). Usa JDK 17 o 21.
+## 🔌 Conecta tu propia base de datos
+
+Sunny Day no trae claves ni apunta a ninguna base de datos compartida. Para hacerlo funcionar necesitas crear tu propio proyecto de **Supabase** (tiene plan gratuito):
+
+1. Entra en [supabase.com](https://supabase.com/) y crea un proyecto nuevo.
+2. Abre **SQL Editor → New query**, pega el contenido completo de [`supabase/schema.sql`](supabase/schema.sql) y pulsa **Run**. El script es idempotente: crea las tablas `pao_strokes`, `pao_messages` y `pao_history`, las funciones RPC, las políticas de acceso y el bucket de Storage `pao-images`. Si actualizas el esquema más adelante, vuelve a ejecutar el archivo completo.
+3. Ve a **Project Settings → API** y copia la **Project URL** y la **publishable key** (`sb_publishable_...`). Usa solo esa clave pública; **nunca** pongas la `service_role` o una clave secreta dentro de la app.
+4. Copia `local.properties.example` a `local.properties` y completa tus datos:
+
+```properties
+sdk.dir=/ruta/a/tu/Android/Sdk
+SUPABASE_URL=https://tu-proyecto.supabase.co
+SUPABASE_KEY=tu_publishable_key
+```
+
+5. Listo. Si faltan `SUPABASE_URL` o `SUPABASE_KEY`, Gradle se detiene con un mensaje claro que recuerda cómo configurarlas. También puedes pasarlas como variables de entorno o propiedades de Gradle con esos mismos nombres.
+
+> [!WARNING]
+> `local.properties` está en `.gitignore` y no debe subirse al repositorio. No publiques tus claves, capturas con el código de sala ni el contenido de tu base de datos. El código de sala es el secreto compartido de la pareja: usa uno generado por la app y trátalo como una contraseña.
+
+## 🔒 Privacidad
+
+- Tus dibujos, mensajes e imágenes viven en **tu proyecto de Supabase**; no hay un servidor intermedio de Sunny Day.
+- La tabla de trazos tiene RLS activado y sin políticas directas: el cliente solo accede mediante funciones `security definer` acotadas a la sala.
+- Las fotos se suben al bucket público `pao-images` de tu proyecto y en la sala solo viaja su URL.
+- Las claves de Supabase se leen en tiempo de compilación desde `local.properties` (ignorado por git) y no forman parte del código fuente.
+
+## 🛠️ Compilar y ejecutar
+
+**Requisitos:** JDK 17 o 21, Android SDK con platform 35 y build-tools 35, y Gradle 8.11+ (el wrapper incluido se encarga).
+
+> [!NOTE]
+> JDK 25 o 27 no funcionan con el Kotlin DSL de Gradle 8.11. Usa JDK 17 o 21.
 
 ```bash
-export JAVA_HOME=/usr/lib/jvm/java-17-openjdk   # o la ruta a tu JDK 17/21
+git clone https://github.com/Crownyny/SunnyDay.git
+cd SunnyDay
+cp local.properties.example local.properties   # edita SUPABASE_URL y SUPABASE_KEY
+export JAVA_HOME=/usr/lib/jvm/java-17-openjdk   # ajusta a tu JDK 17/21
 export ANDROID_HOME=$HOME/Android/Sdk
 ./gradlew :app:assembleDebug
 ```
 
-El APK queda en `app/build/outputs/apk/debug/app-debug.apk`.
-
-Validación:
-
-```bash
-./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
-```
-
-## Instalar en el teléfono
+El APK de debug queda en `app/build/outputs/apk/debug/app-debug.apk`.
 
 ```bash
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-O copia el APK al teléfono, ábrelo y permite «instalar apps desconocidas».
+Validación completa (build, tests unitarios y lint):
 
-## Probar el fondo
-
-- **Estático:** abre SunnyDay → botón «Fondo» → elige *Inicio*, *Bloqueo* o *Ambas*.
-- **Recortado:** «Fondo» → *Recortar zona del dibujo*, ajusta y elige destino.
-- **Widget:** mantén pulsado el inicio → Widgets → SunnyDay.
-- **Animado:** Ajustes → Fondo de pantalla → Fondos animados → SunnyDay.
-
-## Guardar en la galería
-
-Dentro del lienzo, despliega «Herramientas» y pulsa **«Guardar en galería»**. La imagen se guarda en `Pictures/SunnyDay` como PNG.
-
-## Exportar time-lapse
-
-Convierte un dibujo en vídeo: en el lienzo, «Herramientas» → **«Exportar time-lapse»**; o en el historial, abre un día y pulsa **«Exportar time-lapse»**. Reproduce los trazos en orden cronológico y guarda el MP4 en `Movies/SunnyDay`.
-
-## Estructura
-
+```bash
+./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 ```
+
+## 🧪 Probar la sincronización en dos teléfonos
+
+1. Instala la app en los dos teléfonos y abre **Conectar** en ambos.
+2. Escribe el mismo código de 8 caracteres (puedes generarlo con **Generar**) y pulsa **Conectar**.
+3. El indicador superior debe ponerse verde (**En vivo**). Lo que dibuje uno aparece en el otro en tiempo real.
+4. Si uno entra más tarde, descarga el historial guardado de la sala. En **Historial** aparecen los días archivados y se pueden abrir, guardar o exportar como time-lapse.
+
+## 🧱 Arquitectura
+
+```text
+Teléfono A  ⇄  Supabase (Postgres + RPC + Realtime + Storage)  ⇄  Teléfono B
+   │                ▲
+   │                └── SQL en supabase/schema.sql (RLS + funciones security definer)
+   └── Room + LiveData/Compose + SyncManager (Realtime Broadcast + REST + reintentos)
+```
+
+- **Realtime Broadcast** muestra los trazos al instante; **RPC REST** los persiste y el servidor asigna el orden total (`seq`).
+- **Borrado durable con lápidas**: deshacer y limpiar se propagan y no se pierden si un teléfono está desconectado.
+- **Historial y fotos**: el historial se guarda en `pao_history` y las imágenes en el bucket `pao-images`; el cliente reintenta la carga al abrir la app.
+- **Reinicio diario atómico**: `pao_start_day` cierra el día una sola vez y solo hacia adelante, con la medianoche de Colombia como referencia global.
+
+## 🗂️ Estructura del proyecto
+
+```text
 app/src/main/java/com/apppao/couplecanvas/
 ├── MainActivity.kt
 ├── PaoApplication.kt          # refresco periódico del widget
 ├── PaoViewModel.kt            # estado, guardado, sync y fondo
-├── data/DrawingRepository.kt  # JSON + render PNG y contenido completo
-├── data/WallpaperCrop.kt      # recorte de fondo persistente
-├── data/DefaultTitleMessages.kt # 62 frases iniciales (migración)
-├── model/Drawing.kt           # trazos serializables
-├── model/TitleMessage.kt      # mensajes del título
-├── sync/
-│   ├── SyncManager.kt         # orquesta Realtime + REST
-│   ├── SupabaseRealtime.kt    # WebSocket (protocolo Phoenix)
-│   ├── SupabaseApi.kt         # funciones RPC
-│   └── SyncModels.kt          # mensajes y estado
-├── ui/                        # Compose: inicio, lienzo, pareja, tema
+├── data/                      # JSON + PNG, historial, time-lapse, recortes
+├── model/                     # Drawing, Stroke, Shape, Brush, PageSize…
+├── sync/                      # SyncManager, SupabaseApi, SupabaseRealtime, MergeEngine
+├── ui/                        # Compose: inicio, lienzo, pareja, historial, mensajes
 ├── wallpaper/                 # fondo animado nativo
-└── widget/                    # widget + worker
-supabase/schema.sql            # tabla y funciones (ejecutar una vez)
+├── widget/                    # widget + worker
+└── service/                   # conexión en segundo plano y arranque
+supabase/schema.sql            # esquema completo para tu proyecto (ejecutar una vez)
+docs/screenshots/              # capturas usadas en este README
 ```
 
-## Notas técnicas
+## 📚 Más documentación
 
-- Los trazos se identifican por `id` y `sender`, lo que permite deduplicar y deshacer solo los trazos propios.
-- El canal Realtime lleva el código de sala en el nombre; el historial se recupera por RPC al conectar.
-- Las claves de Supabase van en `BuildConfig` (la publishable key es pública por diseño). **Nunca** uses la secret key en la app.
+- [`CHANGELOG.md`](CHANGELOG.md): historial de versiones y cambios por release.
+- [`VERSIONAMIENTO.md`](VERSIONAMIENTO.md): reglas de versionado, tags y compatibilidad de datos/sync.
+- [`AGENTS.md`](AGENTS.md): guía de contribución para agentes y desarrolladores (validación, tests de regresión y prueba en dispositivo).
+
+## 💛 Créditos
+
+Hecho con cariño para dibujar juntos un poquito cada día. Si te sirve para tu propia historia, ¡me encantará saberlo!
+
+<div align="center">
+  <sub>Sunny Day · un rayito de sol para compartir de a dos</sub>
+</div>

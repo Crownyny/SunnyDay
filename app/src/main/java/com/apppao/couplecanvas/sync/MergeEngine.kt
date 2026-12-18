@@ -37,7 +37,12 @@ object MergeEngine {
         /** Nuevo conjunto de ids pendientes; `null` = no tocar el actual. */
         val pendingIds: Set<String>? = null,
         /** Nueva marca de «sala inicializada»; `null` = no tocar la actual. */
-        val initialized: Boolean? = null
+        val initialized: Boolean? = null,
+        /**
+         * Ids que siguen vivos en el servidor sin que se hubiera propagado su
+         * borrado local (lápida): deben reenviarse como delete.
+         */
+        val toDelete: List<String> = emptyList()
     )
 
     private fun unchanged(strokes: List<Stroke>) = MergeResult(strokes = strokes)
@@ -234,6 +239,10 @@ object MergeEngine {
         // reenvíe. Es el complemento cliente de las lápidas del servidor.
         val liveLocal = local.filter { it.id !in deletedIds }
         val remoteFiltered = remote.filter { it.id !in deletedIds }
+        val toDelete = remote
+            .filter { it.id in deletedIds }
+            .map { it.id }
+            .distinct()
 
         if (remoteFiltered.isEmpty()) {
             if (!initialized) {
@@ -241,7 +250,8 @@ object MergeEngine {
                 return MergeResult(
                     strokes = liveLocal,
                     toSend = liveLocal,
-                    initialized = true
+                    initialized = true,
+                    toDelete = toDelete
                 )
             }
             val retained = pendingIds.intersect(liveLocal.mapTo(HashSet()) { it.id })
@@ -260,7 +270,8 @@ object MergeEngine {
                 } else {
                     emptyList()
                 },
-                pendingIds = retained
+                pendingIds = retained,
+                toDelete = toDelete
             )
         }
 
@@ -370,7 +381,8 @@ object MergeEngine {
             toSend = toSend,
             archiveStrokes = archiveStrokes,
             toStartDay = toStartDay,
-            initialized = true
+            initialized = true,
+            toDelete = toDelete
         )
     }
 }

@@ -152,6 +152,36 @@ class StrokePageSpaceTest {
     }
 
     @Test
+    fun `un lienzo con solo la marca del dia conserva su pagina al primer trazo`() {
+        // Regresión: tras el reinicio diario el dibujo solo tenía el marcador;
+        // el primer trazo se sellaba con la página vieja (drawing.canvasWidth)
+        // pero addStroke pasaba el dibujo a la página del tablero, dejándolo
+        // con otro espacio. Debía conservarse la página existente.
+        val drawing = Drawing(
+            strokes = listOf(
+                Stroke(id = "m", tool = StrokeTool.DayMarker.key, dayKey = "2026-12-15")
+            ),
+            canvasWidth = 1028,
+            canvasHeight = 1371
+        )
+
+        assertEquals(
+            1028 to 1371,
+            drawing.pageSizeForNewStroke(boardWidth = 1024, boardHeight = 1365)
+        )
+    }
+
+    @Test
+    fun `un lienzo sin pagina usa el tablero actual`() {
+        val drawing = Drawing()
+
+        assertEquals(
+            1024 to 1365,
+            drawing.pageSizeForNewStroke(boardWidth = 1024, boardHeight = 1365)
+        )
+    }
+
+    @Test
     fun `el grosor se convierte y vuelve a su tamano en pantalla`() {
         // Tablero de 660 px mostrando una pagina de 1028 px: factor 0,642.
         val pageWidth = widthInPageSpace(
